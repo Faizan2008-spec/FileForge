@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -66,6 +68,7 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -89,8 +92,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.faizan.fileforge.core.ApkInspector
 import com.faizan.fileforge.core.IconCache
@@ -182,6 +183,7 @@ fun AppManagerScreen(
     searchToggleSeq: Int,
     refreshSeq: Int,
     onRegisterBackHandler: ((() -> Boolean) -> Unit) = {},
+    onOverlayChanged: ((@Composable () -> Unit)?) -> Unit = {},
     onInspectApk: (String) -> Unit,
     onOpenDir: (String, AccessMode) -> Unit,
     onToast: (String) -> Unit
@@ -447,28 +449,41 @@ fun AppManagerScreen(
         }
     }
 
-    // --- App Details Modal Sheet ---
-    selected?.let { app ->
-        AppDetailsModal(
-            app = app,
-            onDismiss = { selected = null },
-            onExtract = { extractApp(app) },
-            onInspectApk = {
-                selected = null
-                onInspectApk(app.sourceDir)
-            },
-            onOpenDir = { path, mode ->
-                selected = null
-                onOpenDir(path, mode)
-            },
-            onStateChanged = {
-                scope.launch {
-                    loadApps(force = true)
-                    selected = apps.find { it.packageName == app.packageName }
-                }
-            },
-            onToast = onToast
-        )
+    // --- App Details Modal Sheet (rendered in-Activity via AppRoot overlay so insets never clip) ---
+    val currentSelected = selected
+    LaunchedEffect(currentSelected) {
+        if (currentSelected != null) {
+            onOverlayChanged {
+                AppDetailsModal(
+                    app = currentSelected,
+                    onDismiss = { selected = null },
+                    onExtract = { extractApp(currentSelected) },
+                    onInspectApk = {
+                        selected = null
+                        onOverlayChanged(null)
+                        onInspectApk(currentSelected.sourceDir)
+                    },
+                    onOpenDir = { path, mode ->
+                        selected = null
+                        onOverlayChanged(null)
+                        onOpenDir(path, mode)
+                    },
+                    onStateChanged = {
+                        scope.launch {
+                            loadApps(force = true)
+                            selected = apps.find { it.packageName == currentSelected.packageName }
+                        }
+                    },
+                    onToast = onToast
+                )
+            }
+        } else {
+            onOverlayChanged(null)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onOverlayChanged(null) }
     }
 }
 
@@ -668,46 +683,74 @@ private fun AppDetailsModal(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    val backdropInteraction = remember { MutableInteractionSource() }
+    val sheetInteraction = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.58f))
+            .clickable(
+                interactionSource = backdropInteraction,
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.BottomCenter
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.5f))
-                .clickable(onClick = onDismiss),
+                .statusBarsPadding()
+                .padding(top = 28.dp),
             contentAlignment = Alignment.BottomCenter
         ) {
             Surface(
                 color = DarkBg,
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                shadowElevation = 12.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.88f)
-                    .clickable(enabled = false) {}
+                    .fillMaxHeight(0.86f)
+                    .clickable(
+                        interactionSource = sheetInteraction,
+                        indication = null,
+                        onClick = {}
+                    )
             ) {
                 Column(Modifier.fillMaxSize()) {
+                    // Drag handle pill
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp, bottom = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Color(0xFF565B63))
+                        )
+                    }
+
                     // Header: "App details" + circular X close
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 6.dp),
+                            .padding(start = 16.dp, end = 14.dp, top = 4.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("App details", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
+                        Text("App details", fontSize = 17.5.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF3A3D42))
                                 .clickable(onClick = onDismiss),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Outlined.Close, "Close", tint = Color.White, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Close, "Close", tint = Color.White, modifier = Modifier.size(17.dp))
                         }
                     }
 
@@ -809,7 +852,7 @@ private fun AppDetailsModal(
                         selectedTabIndex = activeTab,
                         containerColor = Color.Transparent,
                         contentColor = FolderBlue,
-                        edgePadding = 12.dp,
+                        edgePadding = 10.dp,
                         indicator = { positions ->
                             if (activeTab < positions.size) {
                                 TabRowDefaults.SecondaryIndicator(
@@ -824,13 +867,15 @@ private fun AppDetailsModal(
                             Tab(
                                 selected = activeTab == idx,
                                 onClick = { activeTab = idx },
+                                modifier = Modifier.height(42.dp),
                                 text = {
                                     Text(
                                         title,
-                                        fontSize = 13.5.sp,
+                                        fontSize = 13.sp,
                                         fontWeight = if (activeTab == idx) FontWeight.SemiBold else FontWeight.Normal,
                                         color = if (activeTab == idx) FolderBlue else Color(0xFFB0B7C0),
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             )
@@ -844,8 +889,8 @@ private fun AppDetailsModal(
                                 Modifier
                                     .fillMaxSize()
                                     .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(11.dp)
+                                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 DetailRow("Package name", app.packageName) { copy(app.packageName, "package name") }
                                 DetailRow("Version code", app.versionCode.toString()) { copy(app.versionCode.toString(), "version code") }
@@ -1048,12 +1093,13 @@ private fun DetailRow(
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         verticalAlignment = Alignment.Top
     ) {
-        Text(label, fontSize = 13.sp, color = Color.White, modifier = Modifier.width(126.dp))
+        Text(label, fontSize = 12.5.sp, color = Color.White, modifier = Modifier.width(114.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             value,
-            fontSize = 12.5.sp,
+            fontSize = 12.sp,
             color = valueColor,
-            maxLines = 2,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )

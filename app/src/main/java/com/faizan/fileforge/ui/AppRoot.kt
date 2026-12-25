@@ -175,6 +175,7 @@ fun AppRoot(
     var filesBackHandle by remember { mutableStateOf<(() -> Boolean)?>(null) }
     var networkBackHandle by remember { mutableStateOf<(() -> Boolean)?>(null) }
     var appsBackHandle by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var appDetailsOverlay by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
     var appsSearchSeq by remember { mutableIntStateOf(0) }
     var appsRefreshSeq by remember { mutableIntStateOf(0) }
 
@@ -303,6 +304,7 @@ fun AppRoot(
     val drawerBg = if (isDarkTheme) DarkDrawer else LightDrawer
     val barBg = if (isDarkTheme) DarkBar else LightBar
 
+    Box(Modifier.fillMaxSize()) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = currentPage == AppPage.FILES,
@@ -494,7 +496,6 @@ fun AppRoot(
         }
     ) {
         Scaffold(
-            snackbarHost = { SnackbarHost(snackbar) },
             containerColor = if (currentPage == AppPage.TERMINAL) Color.Black else MaterialTheme.colorScheme.background,
             topBar = {
                 if (currentPage != AppPage.TERMINAL) {
@@ -767,6 +768,7 @@ fun AppRoot(
                         searchToggleSeq = appsSearchSeq,
                         refreshSeq = appsRefreshSeq,
                         onRegisterBackHandler = { appsBackHandle = it },
+                        onOverlayChanged = { appDetailsOverlay = it },
                         onInspectApk = { path ->
                             apkTarget = path
                             openPage(AppPage.APK)
@@ -815,6 +817,18 @@ fun AppRoot(
                 }
             }
         }
+    }
+
+    appDetailsOverlay?.invoke()
+
+    SnackbarHost(
+        hostState = snackbar,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp)
+            .padding(bottom = if (appDetailsOverlay != null) 78.dp else 8.dp)
+    )
     }
 }
 
