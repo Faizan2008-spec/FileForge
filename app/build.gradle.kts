@@ -87,8 +87,12 @@ android {
                 "META-INF/*.SF",
                 "META-INF/*.DSA",
                 "META-INF/*.RSA",
-                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                "META-INF/versions/**/OSGI-INF/MANIFEST.MF",
                 "META-INF/*.kotlin_module"
+            )
+            pickFirsts += setOf(
+                "META-INF/versions/**",
+                "META-INF/FastDoubleParser-*"
             )
         }
     }
