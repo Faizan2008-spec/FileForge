@@ -197,6 +197,11 @@ fun TerminalScreen(
             return
         }
 
+        if (trimmed.equals("exit", ignoreCase = true) && running && activeStdin != null) {
+            cmd = ""
+            sendToActiveProcess(input)
+            return
+        }
         if (running && activeStdin != null) {
             cmd = ""
             sendToActiveProcess(input)
@@ -216,7 +221,7 @@ fun TerminalScreen(
             lines.clear()
             return
         }
-        if (trimmed == "exit") {
+        if (trimmed.equals("exit", ignoreCase = true) && !running) {
             onExitTerminal()
             return
         }
@@ -262,11 +267,19 @@ fun TerminalScreen(
         running = true
         readerJob = scope.launch(Dispatchers.IO) {
             try {
+                // Pass command via -c so STDIN stays 100% clean & empty for interactive `read` prompts!
+                val fullCmd = "export PATH=\"$binDir:\$PATH\" TERM=xterm-256color COLORTERM=truecolor CLICOLOR=1 CLICOLOR_FORCE=1 FORCE_COLOR=1; " +
+                    "cd $qCwd 2>/dev/null; " +
+                    "$trimmed; " +
+                    "__ff_rc=\$?; " +
+                    "if [ \$__ff_rc -ne 0 ]; then echo; echo \"[exit \$__ff_rc]\"; fi; " +
+                    "exit \$__ff_rc"
+
                 val pb = if (runMode == AccessMode.ROOT) {
-                    ProcessBuilder("su").redirectErrorStream(true)
+                    ProcessBuilder("su", "-c", fullCmd).redirectErrorStream(true)
                 } else {
                     val workDir = File(cwd).takeIf { it.isDirectory } ?: File("/")
-                    ProcessBuilder("sh").directory(workDir).redirectErrorStream(true)
+                    ProcessBuilder("sh", "-c", fullCmd).directory(workDir).redirectErrorStream(true)
                 }
                 pb.environment().apply {
                     val oldPath = get("PATH") ?: "/system/bin:/system/xbin:/sbin:/vendor/bin"
@@ -284,16 +297,6 @@ fun TerminalScreen(
                     activeProc = proc
                     activeStdin = stdin
                 }
-
-                val scriptBlock = buildString {
-                    append("$envPrefix\n")
-                    append("cd $qCwd 2>/dev/null\n")
-                    append("$trimmed\n")
-                    append("__ff_rc=\$?; [ \$__ff_rc -ne 0 ] && echo \"[exit \$__ff_rc]\"\n")
-                    append("exit \$__ff_rc\n")
-                }
-                stdin.write(scriptBlock.toByteArray(Charsets.UTF_8))
-                stdin.flush()
 
                 val ins = proc.inputStream
                 val buf = ByteArray(4096)
@@ -339,7 +342,23 @@ fun TerminalScreen(
                         overwriteLast = true
                     }
                 }
-                proc.waitFor()
+                val exitCode = proc.waitFor()
+                if (isActive && lineBuf.isNotEmpty()) {
+                    val snap = lineBuf.toString()
+                    val rep = overwriteLast
+                    withContext(Dispatchers.Main) {
+                        appendLine(snap, TERM_TEXT, replaceLast = rep)
+                    }
+                    lineBuf.clear()
+                }
+                if (isActive && autoRunCommand != null && trimmed == autoRunCommand.first) {
+                    withContext(Dispatchers.Main) {
+                        appendLine(
+                            "[Done (exit $exitCode) — type exit to return]",
+                            if (exitCode == 0) AccentEmerald else AccentRose
+                        )
+                    }
+                }
             } catch (e: Throwable) {
                 if (isActive) {
                     withContext(Dispatchers.Main) {

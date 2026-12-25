@@ -68,6 +68,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,6 +79,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
@@ -534,6 +536,7 @@ fun FilesScreen(
                     val parent = File(left.path).parent ?: "/"
                     navigateTo(left, parent)
                 },
+                onRefresh = { reload(left) },
                 onItemClick = { activePaneIdxState.intValue = 0; emitStats(left); openItem(left, it) },
                 onItemLongClick = { activePaneIdxState.intValue = 0; emitStats(left); dialogItem = it },
                 modifier = Modifier.weight(1f).fillMaxHeight()
@@ -554,6 +557,7 @@ fun FilesScreen(
                     val parent = File(right.path).parent ?: "/"
                     navigateTo(right, parent)
                 },
+                onRefresh = { reload(right) },
                 onItemClick = { activePaneIdxState.intValue = 1; emitStats(right); openItem(right, it) },
                 onItemLongClick = { activePaneIdxState.intValue = 1; emitStats(right); dialogItem = it },
                 modifier = Modifier.weight(1f).fillMaxHeight()
@@ -1160,6 +1164,7 @@ fun FilesScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SidePane(
     pane: DualPaneState,
@@ -1167,6 +1172,7 @@ private fun SidePane(
     filterQuery: String,
     onActivate: () -> Unit,
     onUp: () -> Unit,
+    onRefresh: () -> Unit,
     onItemClick: (FileItem) -> Unit,
     onItemLongClick: (FileItem) -> Unit,
     modifier: Modifier = Modifier
@@ -1194,40 +1200,44 @@ private fun SidePane(
                 .height(2.dp)
                 .background(if (isActive) TopBarBlue else Color.Transparent)
         )
-        if (pane.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = TopBarBlue)
-
-        pane.error?.let { err ->
-            Box(
-                Modifier.fillMaxSize().clickable(onClick = onActivate).padding(10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(err, color = AccentRose, style = MaterialTheme.typography.bodySmall)
-            }
-        } ?: LazyColumn(Modifier.fillMaxSize()) {
-            item(key = "__parent__", contentType = "parent") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = { onActivate(); onUp() })
-                        .padding(horizontal = 8.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        PullToRefreshBox(
+            isRefreshing = pane.loading,
+            onRefresh = { onActivate(); onRefresh() },
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
+            pane.error?.let { err ->
+                Box(
+                    Modifier.fillMaxSize().clickable(onClick = onActivate).padding(10.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Filled.Folder, null, tint = FolderBlue, modifier = Modifier.size(30.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("...", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(err, color = AccentRose, style = MaterialTheme.typography.bodySmall)
                 }
-            }
-            items(
-                items = visibleItems,
-                key = { it.path },
-                contentType = { if (it.isDirectory) "dir" else "file" }
-            ) { item ->
-                FileListRow(
-                    item = item,
-                    selected = pane.selected.contains(item.path),
-                    onClick = { onItemClick(item) },
-                    onLongClick = { onItemLongClick(item) }
-                )
+            } ?: LazyColumn(Modifier.fillMaxSize()) {
+                item(key = "__parent__", contentType = "parent") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = { onActivate(); onUp() })
+                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Folder, null, tint = FolderBlue, modifier = Modifier.size(30.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("...", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                items(
+                    items = visibleItems,
+                    key = { it.path },
+                    contentType = { if (it.isDirectory) "dir" else "file" }
+                ) { item ->
+                    FileListRow(
+                        item = item,
+                        selected = pane.selected.contains(item.path),
+                        onClick = { onItemClick(item) },
+                        onLongClick = { onItemLongClick(item) }
+                    )
+                }
             }
         }
     }
