@@ -49,7 +49,9 @@ import com.faizan.fileforge.ui.theme.AccentCyan
 import com.faizan.fileforge.ui.theme.AccentEmerald
 import com.faizan.fileforge.ui.theme.SlateBorder
 import com.faizan.fileforge.ui.theme.SlateCard
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
@@ -61,9 +63,12 @@ fun DeviceScreen(onToast: (String) -> Unit) {
 
     LaunchedEffect(Unit) {
         while (true) {
-            battery = DeviceMonitor.collectBattery(context)
-            specs = DeviceMonitor.collectSpecs(context)
-            powerHistory.add(battery.powerWatts)
+            val (b, s) = withContext(Dispatchers.IO) {
+                DeviceMonitor.collectBattery(context) to DeviceMonitor.collectSpecs(context)
+            }
+            battery = b
+            specs = s
+            powerHistory.add(b.powerWatts)
             if (powerHistory.size > 40) powerHistory.removeAt(0)
             delay(2000L)
         }

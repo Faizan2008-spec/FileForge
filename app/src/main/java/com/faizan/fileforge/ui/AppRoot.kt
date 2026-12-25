@@ -82,6 +82,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -114,7 +115,9 @@ import com.faizan.fileforge.ui.theme.FolderBlue
 import com.faizan.fileforge.ui.theme.LightBar
 import com.faizan.fileforge.ui.theme.LightDrawer
 import com.faizan.fileforge.ui.theme.TopBarBlue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -255,17 +258,22 @@ fun AppRoot(
         }
     }
 
-    val rootStat = remember(currentPage) {
-        runCatching {
-            val s = StatFs("/")
-            (s.totalBytes - s.availableBytes) to s.totalBytes
-        }.getOrDefault(0L to 1L)
-    }
-    val internalStat = remember(currentPage) {
-        runCatching {
-            val s = StatFs(Environment.getDataDirectory().path)
-            (s.totalBytes - s.availableBytes) to s.totalBytes
-        }.getOrDefault(0L to 1L)
+    var rootStat by remember { mutableStateOf(0L to 1L) }
+    var internalStat by remember { mutableStateOf(0L to 1L) }
+    LaunchedEffect(Unit) {
+        val (rs, ins) = withContext(Dispatchers.IO) {
+            val r = runCatching {
+                val s = StatFs("/")
+                (s.totalBytes - s.availableBytes) to s.totalBytes
+            }.getOrDefault(0L to 1L)
+            val i = runCatching {
+                val s = StatFs(Environment.getDataDirectory().path)
+                (s.totalBytes - s.availableBytes) to s.totalBytes
+            }.getOrDefault(0L to 1L)
+            r to i
+        }
+        rootStat = rs
+        internalStat = ins
     }
 
     val drawerBg = if (isDarkTheme) DarkDrawer else LightDrawer

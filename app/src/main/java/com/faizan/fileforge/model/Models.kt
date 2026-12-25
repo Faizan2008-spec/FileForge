@@ -1,5 +1,6 @@
 package com.faizan.fileforge.model
 
+import androidx.compose.runtime.Immutable
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -10,6 +11,7 @@ enum class AccessMode(val label: String) {
     SHIZUKU("Shizuku")
 }
 
+@Immutable
 data class FileItem(
     val path: String,
     val name: String,
@@ -19,8 +21,18 @@ data class FileItem(
     val permissions: String = "",
     val isSymlink: Boolean = false
 ) {
-    val extension: String
-        get() = if (isDirectory) "" else name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    val extension: String =
+        if (isDirectory) "" else name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+
+    val formattedShortMeta: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        buildString {
+            if (lastModified > 0L) append(Formatters.shortDate(lastModified))
+            if (!isDirectory) {
+                if (isNotEmpty()) append("  ")
+                append(Formatters.size(size))
+            }
+        }
+    }
 
     val isArchive: Boolean
         get() = extension in setOf("zip", "jar", "apk", "apks", "xapk", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "7z")
@@ -153,7 +165,8 @@ data class DeviceSpecSection(
 )
 
 object Formatters {
-    private val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+    private val dateFmt = ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
+    private val shortDateFmt = ThreadLocal.withInitial { SimpleDateFormat("yy-MM-dd HH:mm", Locale.US) }
 
     fun size(bytes: Long): String {
         if (bytes < 0) return "-"
@@ -167,6 +180,11 @@ object Formatters {
 
     fun date(millis: Long): String {
         if (millis <= 0) return "-"
-        return dateFmt.format(Date(millis))
+        return dateFmt.get()?.format(Date(millis)) ?: "-"
+    }
+
+    fun shortDate(millis: Long): String {
+        if (millis <= 0) return ""
+        return shortDateFmt.get()?.format(Date(millis)) ?: ""
     }
 }

@@ -3,7 +3,9 @@ package com.faizan.fileforge.ui
 import android.content.Intent
 import android.os.StatFs
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,22 +24,31 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -54,16 +65,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -72,11 +85,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.faizan.fileforge.core.ArchiveEngine
+import com.faizan.fileforge.core.IconCache
 import com.faizan.fileforge.core.StorageBackend
 import com.faizan.fileforge.model.AccessMode
 import com.faizan.fileforge.model.FileItem
 import com.faizan.fileforge.model.Formatters
 import com.faizan.fileforge.model.SortBy
+import com.faizan.fileforge.ui.theme.AccentAmber
 import com.faizan.fileforge.ui.theme.AccentEmerald
 import com.faizan.fileforge.ui.theme.AccentIndigo
 import com.faizan.fileforge.ui.theme.AccentRose
@@ -86,13 +101,10 @@ import com.faizan.fileforge.ui.theme.FolderBlue
 import com.faizan.fileforge.ui.theme.LightBar
 import com.faizan.fileforge.ui.theme.LightDivider
 import com.faizan.fileforge.ui.theme.TopBarBlue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
-private val shortDateFmt = SimpleDateFormat("yy-MM-dd HH:mm", Locale.US)
 
 private class DualPaneState(initialPath: String) {
     var path by mutableStateOf(initialPath)
@@ -168,23 +180,32 @@ fun FilesScreen(
     fun emitStats(pane: DualPaneState) {
         val dirs = pane.items.count { it.isDirectory }
         val files = pane.items.count { !it.isDirectory }
-        val (used, total) = runCatching {
-            val s = StatFs(if (File(pane.path).exists()) pane.path else "/")
-            (s.totalBytes - s.availableBytes) to s.totalBytes
-        }.getOrDefault(0L to 0L)
-        val writable = runCatching { File(pane.path).canWrite() }.getOrDefault(pane.mode != AccessMode.LOCAL)
-        onStatsChanged(
-            TopBarStats(
-                path = pane.path,
-                folderCount = dirs,
-                fileCount = files,
-                diskUsedBytes = used,
-                diskTotalBytes = total,
-                writable = writable,
-                mode = pane.mode
-            )
-        )
-        if (pane.mode == AccessMode.LOCAL) onActiveDirChanged(pane.path)
+        val p = pane.path
+        val m = pane.mode
+        if (m == AccessMode.LOCAL) onActiveDirChanged(p)
+        scope.launch {
+            val (used, total, writable) = withContext(Dispatchers.IO) {
+                val (u, t) = runCatching {
+                    val s = StatFs(if (File(p).exists()) p else "/")
+                    (s.totalBytes - s.availableBytes) to s.totalBytes
+                }.getOrDefault(0L to 0L)
+                val w = runCatching { File(p).canWrite() }.getOrDefault(m != AccessMode.LOCAL)
+                Triple(u, t, w)
+            }
+            if (activePane === pane) {
+                onStatsChanged(
+                    TopBarStats(
+                        path = p,
+                        folderCount = dirs,
+                        fileCount = files,
+                        diskUsedBytes = used,
+                        diskTotalBytes = total,
+                        writable = writable,
+                        mode = m
+                    )
+                )
+            }
+        }
     }
 
     fun reload(pane: DualPaneState) {
@@ -758,7 +779,6 @@ fun FilesScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SidePane(
     pane: DualPaneState,
@@ -775,24 +795,30 @@ private fun SidePane(
         else pane.items.filter { it.name.contains(filterQuery, ignoreCase = true) }
     }
 
-    Column(
-        modifier = modifier
-            .alpha(if (isActive) 1f else 0.72f)
-            .combinedClickable(onClick = onActivate)
-    ) {
+    // Both panels render at full 100% crisp brightness (no offscreen alpha layer = zero lag!).
+    // Active pane is indicated cleanly by a subtle 2dp top accent bar.
+    Column(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(if (isActive) TopBarBlue else Color.Transparent)
+        )
         if (pane.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = TopBarBlue)
 
         pane.error?.let { err ->
-            Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.fillMaxSize().clickable(onClick = onActivate).padding(10.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(err, color = AccentRose, style = MaterialTheme.typography.bodySmall)
             }
         } ?: LazyColumn(Modifier.fillMaxSize()) {
-            // Classic "..." parent directory row
-            item(key = "__parent__") {
+            item(key = "__parent__", contentType = "parent") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .combinedClickable(onClick = { onActivate(); onUp() })
+                        .clickable(onClick = { onActivate(); onUp() })
                         .padding(horizontal = 8.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -801,7 +827,11 @@ private fun SidePane(
                     Text("...", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
             }
-            items(visibleItems, key = { it.path }) { item ->
+            items(
+                items = visibleItems,
+                key = { it.path },
+                contentType = { if (it.isDirectory) "dir" else "file" }
+            ) { item ->
                 FileListRow(
                     item = item,
                     selected = pane.selected.contains(item.path),
@@ -821,21 +851,6 @@ private fun FileListRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val (icon, tint) = when {
-        item.isDirectory -> Icons.Filled.Folder to FolderBlue
-        item.isApk -> Icons.Outlined.Android to AccentEmerald
-        item.isArchive -> Icons.Outlined.FolderZip to AccentIndigo
-        item.isLikelyText -> Icons.Outlined.Code to FolderBlue
-        else -> Icons.Outlined.InsertDriveFile to MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val subText = buildString {
-        if (item.lastModified > 0) append(shortDateFmt.format(Date(item.lastModified)))
-        if (!item.isDirectory) {
-            if (isNotEmpty()) append("  ")
-            append(Formatters.size(item.size))
-        }
-    }
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -844,7 +859,7 @@ private fun FileListRow(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(30.dp))
+        FileItemIcon(item = item, sizeDp = 30)
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -854,9 +869,9 @@ private fun FileListRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (subText.isNotEmpty()) {
+            if (item.formattedShortMeta.isNotEmpty()) {
                 Text(
-                    subText,
+                    item.formattedShortMeta,
                     fontSize = 10.sp,
                     lineHeight = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -867,6 +882,64 @@ private fun FileListRow(
         }
     }
 }
+
+@Composable
+private fun FileItemIcon(item: FileItem, sizeDp: Int) {
+    val context = LocalContext.current
+    val supportsThumb = !item.isDirectory && item.extension in THUMB_EXTS
+    val cached = remember(item.path, item.lastModified, supportsThumb) {
+        if (supportsThumb) IconCache.peekFileThumb(item.path, item.lastModified) else null
+    }
+    val thumb by produceState<ImageBitmap?>(
+        initialValue = cached,
+        key1 = item.path,
+        key2 = item.lastModified,
+        key3 = supportsThumb
+    ) {
+        value = if (supportsThumb) {
+            cached ?: IconCache.loadFileThumbnail(context, item.path, item.lastModified, sizePx = 84)
+        } else {
+            null
+        }
+    }
+
+    val bmp = thumb
+    if (bmp != null) {
+        Image(
+            bitmap = bmp,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(sizeDp.dp)
+                .clip(RoundedCornerShape(if (item.isApk) 7.dp else 5.dp))
+        )
+        return
+    }
+
+    val (icon, tint) = when {
+        item.isDirectory -> Icons.Filled.Folder to FolderBlue
+        item.isApk -> Icons.Outlined.Android to AccentEmerald
+        item.isArchive -> Icons.Outlined.FolderZip to AccentIndigo
+        item.extension in IMAGE_EXTS -> Icons.Outlined.Image to Color(0xFF38BDF8)
+        item.extension in VIDEO_EXTS -> Icons.Outlined.VideoFile to Color(0xFFF472B6)
+        item.extension in AUDIO_EXTS -> Icons.Outlined.AudioFile to Color(0xFFA78BFA)
+        item.extension == "pdf" -> Icons.Outlined.PictureAsPdf to AccentRose
+        item.extension in DB_EXTS -> Icons.Outlined.Storage to AccentAmber
+        item.extension in SCRIPT_EXTS -> Icons.Outlined.Terminal to AccentEmerald
+        item.extension in CODE_EXTS -> Icons.Outlined.Code to FolderBlue
+        item.isLikelyText -> Icons.Outlined.Description to FolderBlue
+        else -> Icons.Outlined.InsertDriveFile to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Icon(icon, null, tint = tint, modifier = Modifier.size(sizeDp.dp))
+}
+
+private val THUMB_EXTS = setOf("apk", "jpg", "jpeg", "png", "webp", "bmp")
+private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "bmp", "gif", "svg", "heic", "ico")
+private val VIDEO_EXTS = setOf("mp4", "mkv", "avi", "mov", "webm", "flv", "3gp", "m4v")
+private val AUDIO_EXTS = setOf("mp3", "wav", "ogg", "flac", "m4a", "aac", "opus")
+private val DB_EXTS = setOf("db", "sqlite", "sqlite3")
+private val SCRIPT_EXTS = setOf("sh", "bash", "zsh", "bat", "ps1", "py")
+private val CODE_EXTS = setOf("kt", "kts", "java", "xml", "json", "smali", "c", "h", "cpp", "hpp", "js", "ts", "html", "css", "rs", "go", "yaml", "yml", "gradle", "aidl", "sql")
 
 @Composable
 private fun SimpleInputDialog(
