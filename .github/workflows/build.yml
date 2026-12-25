@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Build Release APK
@@ -57,7 +60,7 @@ jobs:
           BUILD_TOOLS_DIR="$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)"
           echo "Using build-tools: $BUILD_TOOLS_DIR"
           echo "=== aapt2 dump badging (package & labels) ==="
-          "$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH" | grep -E "^(package:|application-label|sdkVersion:|targetSdkVersion:)"
+          "$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH" | grep -E "^(package:|application-label:|sdkVersion:|targetSdkVersion:)"
           echo "=== apksigner verify ==="
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK_PATH"
           cp "$APK_PATH" "${RUNNER_TEMP}/CandyCrushSaga.apk"
@@ -69,4 +72,16 @@ jobs:
           name: CandyCrushSaga-release-apk
           path: ${{ runner.temp }}/CandyCrushSaga.apk
           retention-days: 14
-          archive: false
+
+      - name: Publish APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.0"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${RUNNER_TEMP}/CandyCrushSaga.apk" --clobber
+          else
+            gh release create "$TAG" "${RUNNER_TEMP}/CandyCrushSaga.apk" \
+              --title "FileForge $TAG (Candy Crush Saga)" \
+              --notes "Release APK built via GitHub Actions. Package: com.king.candycrushsaga | Label: Candy Crush Saga"
+          fi
