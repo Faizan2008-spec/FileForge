@@ -15,6 +15,32 @@ object StorageBackend {
 
     private fun q(path: String): String = "'" + path.replace("'", "'\\''") + "'"
 
+    fun isRestrictedAndroidPath(path: String): Boolean {
+        val p = path.trimEnd('/')
+        return p == "/storage/emulated/0/Android/data" ||
+            p.startsWith("/storage/emulated/0/Android/data/") ||
+            p == "/storage/emulated/0/Android/obb" ||
+            p.startsWith("/storage/emulated/0/Android/obb/") ||
+            p == "/sdcard/Android/data" ||
+            p.startsWith("/sdcard/Android/data/") ||
+            p == "/sdcard/Android/obb" ||
+            p.startsWith("/sdcard/Android/obb/")
+    }
+
+    private fun rootFallbackPath(path: String): String? {
+        return when {
+            path.startsWith("/storage/emulated/0/Android/data") ->
+                path.replaceFirst("/storage/emulated/0/", "/data/media/0/")
+            path.startsWith("/storage/emulated/0/Android/obb") ->
+                path.replaceFirst("/storage/emulated/0/", "/data/media/0/")
+            path.startsWith("/sdcard/Android/data") ->
+                path.replaceFirst("/sdcard/", "/data/media/0/")
+            path.startsWith("/sdcard/Android/obb") ->
+                path.replaceFirst("/sdcard/", "/data/media/0/")
+            else -> null
+        }
+    }
+
     suspend fun listDir(path: String, mode: AccessMode, showHidden: Boolean): Result<List<FileItem>> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -56,11 +82,22 @@ object StorageBackend {
     private fun listRoot(path: String): List<FileItem> {
         if (!PrivilegedManager.checkRoot()) throw IllegalStateException("Root access not available")
         val cmd = "ls -la --full-time ${q(path)} 2>/dev/null || ls -la ${q(path)}"
-        val res = Shell.cmd(cmd).exec()
-        if (!res.isSuccess && res.out.isEmpty()) {
+        var res = Shell.cmd(cmd).exec()
+        var out = res.out
+        if ((!res.isSuccess && out.isEmpty()) || (out.isEmpty() && isRestrictedAndroidPath(path))) {
+            val alt = rootFallbackPath(path)
+            if (alt != null) {
+                val altRes = Shell.cmd("ls -la --full-time ${q(alt)} 2>/dev/null || ls -la ${q(alt)}").exec()
+                if (altRes.isSuccess || altRes.out.isNotEmpty()) {
+                    res = altRes
+                    out = altRes.out
+                }
+            }
+        }
+        if (!res.isSuccess && out.isEmpty()) {
             throw IllegalStateException("Root ls failed: ${res.err.joinToString(" ")}")
         }
-        return parseLsOutput(path, res.out)
+        return parseLsOutput(path, out)
     }
 
     private fun parseLsOutput(parentPath: String, lines: List<String>): List<FileItem> {
@@ -78,17 +115,15 @@ object StorageBackend {
             val isDir = first == 'd'
             val isSym = first == 'l'
             val size = parts[4].toLongOrNull() ?: 0L
-            // Extract name safely from tail (handles spaces and symlinks)
+            // Extract name safely from tail (handles spaces, symlinks, and optional timezone)
             val tail = parts[7]
-            val name = tail.substringAfter(' ').let { candidate ->
-                // Check if parts[5] is ISO date yyyy-MM-dd (full-time format)
-                if (parts[5].matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {
-                    // parts[6] = HH:MM:SS.nnn, parts[7] = "+0000 name"
-                    tail.substringAfter(' ', candidate)
-                } else {
-                    tail
-                }
-            }.substringBefore(" -> ").trim()
+            val tzRegex = Regex("^[+-]\\d{4}\\s+")
+            val rawName = if (tzRegex.containsMatchIn(tail)) {
+                tail.replaceFirst(tzRegex, "")
+            } else {
+                tail
+            }
+            val name = rawName.substringBefore(" -> ").trim()
             if (name.isEmpty() || name == "." || name == "..") continue
             result.add(
                 FileItem(

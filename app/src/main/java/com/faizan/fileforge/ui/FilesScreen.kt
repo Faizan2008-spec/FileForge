@@ -113,6 +113,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import com.faizan.fileforge.core.ArchiveEngine
 import com.faizan.fileforge.core.IconCache
+import com.faizan.fileforge.core.PrivilegedManager
 import com.faizan.fileforge.core.StorageBackend
 import com.faizan.fileforge.model.AccessMode
 import com.faizan.fileforge.model.FileItem
@@ -252,7 +253,34 @@ fun FilesScreen(
         scope.launch {
             pane.loading = true
             pane.error = null
-            StorageBackend.listDir(pane.path, pane.mode, showHidden)
+            var result = StorageBackend.listDir(pane.path, pane.mode, showHidden)
+            // Android 11-16 Scoped Storage blocks LOCAL access to /Android/data & /Android/obb.
+            // Auto-elevate via Root first, then Shizuku so restricted folders open seamlessly.
+            if (result.isFailure && pane.mode == AccessMode.LOCAL) {
+                val errMsg = result.exceptionOrNull()?.message.orEmpty()
+                val isRestricted = StorageBackend.isRestrictedAndroidPath(pane.path) ||
+                    errMsg.contains("Access denied", ignoreCase = true) ||
+                    errMsg.contains("Permission denied", ignoreCase = true)
+                if (isRestricted) {
+                    val hasRoot = withContext(Dispatchers.IO) { PrivilegedManager.checkRoot() }
+                    if (hasRoot) {
+                        val rootRes = StorageBackend.listDir(pane.path, AccessMode.ROOT, showHidden)
+                        if (rootRes.isSuccess) {
+                            pane.mode = AccessMode.ROOT
+                            result = rootRes
+                            onToast("Opened with Root")
+                        }
+                    } else if (PrivilegedManager.shizukuService != null) {
+                        val shizRes = StorageBackend.listDir(pane.path, AccessMode.SHIZUKU, showHidden)
+                        if (shizRes.isSuccess) {
+                            pane.mode = AccessMode.SHIZUKU
+                            result = shizRes
+                            onToast("Opened with Shizuku")
+                        }
+                    }
+                }
+            }
+            result
                 .onSuccess {
                     pane.items = sortList(it)
                     pane.selected.clear()
@@ -537,6 +565,16 @@ fun FilesScreen(
                     navigateTo(left, parent)
                 },
                 onRefresh = { reload(left) },
+                onRetryWithMode = { m ->
+                    activePaneIdxState.intValue = 0
+                    if (m == AccessMode.SHIZUKU && PrivilegedManager.shizukuService == null) {
+                        PrivilegedManager.requestShizukuPermission()
+                        onToast("Grant Shizuku permission, then tap again")
+                    } else {
+                        left.mode = m
+                        reload(left)
+                    }
+                },
                 onItemClick = { activePaneIdxState.intValue = 0; emitStats(left); openItem(left, it) },
                 onItemLongClick = { activePaneIdxState.intValue = 0; emitStats(left); dialogItem = it },
                 modifier = Modifier.weight(1f).fillMaxHeight()
@@ -558,6 +596,16 @@ fun FilesScreen(
                     navigateTo(right, parent)
                 },
                 onRefresh = { reload(right) },
+                onRetryWithMode = { m ->
+                    activePaneIdxState.intValue = 1
+                    if (m == AccessMode.SHIZUKU && PrivilegedManager.shizukuService == null) {
+                        PrivilegedManager.requestShizukuPermission()
+                        onToast("Grant Shizuku permission, then tap again")
+                    } else {
+                        right.mode = m
+                        reload(right)
+                    }
+                },
                 onItemClick = { activePaneIdxState.intValue = 1; emitStats(right); openItem(right, it) },
                 onItemLongClick = { activePaneIdxState.intValue = 1; emitStats(right); dialogItem = it },
                 modifier = Modifier.weight(1f).fillMaxHeight()
@@ -1173,6 +1221,7 @@ private fun SidePane(
     onActivate: () -> Unit,
     onUp: () -> Unit,
     onRefresh: () -> Unit,
+    onRetryWithMode: (AccessMode) -> Unit,
     onItemClick: (FileItem) -> Unit,
     onItemLongClick: (FileItem) -> Unit,
     modifier: Modifier = Modifier
@@ -1206,11 +1255,40 @@ private fun SidePane(
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
             pane.error?.let { err ->
-                Box(
-                    Modifier.fillMaxSize().clickable(onClick = onActivate).padding(10.dp),
-                    contentAlignment = Alignment.Center
+                Column(
+                    Modifier.fillMaxSize().clickable(onClick = onActivate)
                 ) {
-                    Text(err, color = AccentRose, style = MaterialTheme.typography.bodySmall)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = { onActivate(); onUp() })
+                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Folder, null, tint = FolderBlue, modifier = Modifier.size(30.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("...", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 10.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(err, color = AccentRose, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { onRetryWithMode(AccessMode.ROOT) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Open with Root", fontSize = 12.sp, maxLines = 1) }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { onRetryWithMode(AccessMode.SHIZUKU) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Open with Shizuku", fontSize = 12.sp, maxLines = 1) }
+                    }
                 }
             } ?: LazyColumn(Modifier.fillMaxSize()) {
                 item(key = "__parent__", contentType = "parent") {

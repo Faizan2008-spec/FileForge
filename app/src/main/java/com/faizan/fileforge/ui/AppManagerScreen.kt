@@ -672,6 +672,11 @@ private fun AppDetailsModal(
     }
 
     val extDataDir = "/storage/emulated/0/Android/data/${app.packageName}"
+    val extDataMode = when {
+        PrivilegedManager.rootAvailable.value -> AccessMode.ROOT
+        PrivilegedManager.shizukuService != null -> AccessMode.SHIZUKU
+        else -> AccessMode.LOCAL
+    }
     val installerLabel = remember(app.installerPkg) {
         if (app.installerPkg.isEmpty()) "Unknown"
         else {
@@ -902,7 +907,7 @@ private fun AppDetailsModal(
                                     onOpenDir(app.dataDir.ifEmpty { "/data/user/0/${app.packageName}" }, AccessMode.ROOT)
                                 }
                                 DetailRow("Data Catalog 2", extDataDir) {
-                                    onOpenDir(extDataDir, AccessMode.LOCAL)
+                                    onOpenDir(extDataDir, extDataMode)
                                 }
                                 DetailRow("APK Path", app.sourceDir) { copy(app.sourceDir, "APK path") }
                                 DetailRow("Time of first installation", fullDateFmt.get()?.format(Date(app.firstInstallTime)).orEmpty())
@@ -969,7 +974,7 @@ private fun AppDetailsModal(
                                     Spacer(Modifier.width(8.dp)); Text("Open internal data (/data/user/0/…)")
                                 }
                                 OutlinedButton(
-                                    onClick = { onOpenDir(extDataDir, AccessMode.LOCAL) },
+                                    onClick = { onOpenDir(extDataDir, extDataMode) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Icon(Icons.Outlined.FolderOpen, null, Modifier.size(18.dp))
