@@ -3,14 +3,18 @@ package com.faizan.fileforge.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,25 +22,17 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.StopCircle
-import androidx.compose.material.icons.outlined.TextDecrease
-import androidx.compose.material.icons.outlined.TextIncrease
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -44,7 +40,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,16 +48,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.faizan.fileforge.core.AnsiColorParser
@@ -71,7 +72,7 @@ import com.faizan.fileforge.model.AccessMode
 import com.faizan.fileforge.ui.theme.AccentCyan
 import com.faizan.fileforge.ui.theme.AccentEmerald
 import com.faizan.fileforge.ui.theme.AccentRose
-import com.faizan.fileforge.ui.theme.DarkDivider
+import com.faizan.fileforge.ui.theme.TopBarBlue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -83,53 +84,56 @@ import java.io.OutputStream
 @Immutable
 private data class TermLine(val text: AnnotatedString, val plain: String)
 
-private val TERM_BG = Color(0xFF0A0C10)
-private val TERM_BAR = Color(0xFF161920)
-private val TERM_KEY_BG = Color(0xFF232732)
-private val TERM_FG = Color(0xFFE5E9F0)
+private val PURE_BLACK = Color(0xFF000000)
+private val PURE_WHITE = Color(0xFFFFFFFF)
+private val TERM_TEXT = Color(0xFFF0F0F0)
 
 @Composable
 fun TerminalScreen(
     initialCwd: String,
     autoRunCommand: Triple<String, AccessMode, Int>? = null,
+    onExitTerminal: () -> Unit = {},
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
 
     var mode by remember { mutableStateOf(autoRunCommand?.second ?: AccessMode.LOCAL) }
     var cwd by remember(initialCwd) { mutableStateOf(initialCwd) }
     var cmd by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(false) }
-    var fontSizeSp by remember { mutableFloatStateOf(12f) }
+    var fontSizeSp by remember { mutableFloatStateOf(13.5f) }
+    var ctrlArmed by remember { mutableStateOf(false) }
+    var altArmed by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
 
     var activeProc by remember { mutableStateOf<Process?>(null) }
     var activeStdin by remember { mutableStateOf<OutputStream?>(null) }
     var readerJob by remember { mutableStateOf<Job?>(null) }
 
-    val lines = remember {
-        mutableStateListOf(
-            TermLine(
-                AnsiColorParser.parse(
-                    "\u001B[1;36mFileForge Terminal\u001B[0m • \u001B[32m16\u001B[0m/\u001B[38;5;214m256\u001B[0m/\u001B[38;2;255;105;180mTrueColor\u001B[0m • Live Interactive Stdin",
-                    TERM_FG
-                ),
-                "FileForge Terminal • 16/256/TrueColor • Live Interactive Stdin"
-            )
-        )
-    }
+    val lines = remember { mutableStateListOf<TermLine>() }
     val history = remember { mutableStateListOf<String>() }
     var histIdx by remember { mutableIntStateOf(-1) }
 
-    fun appendLine(raw: String, defaultColor: Color = TERM_FG, replaceLast: Boolean = false) {
+    val blinkTransition = rememberInfiniteTransition(label = "cursor")
+    val cursorAlpha by blinkTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(530), RepeatMode.Reverse),
+        label = "cursorAlpha"
+    )
+
+    fun appendLine(raw: String, defaultColor: Color = TERM_TEXT, replaceLast: Boolean = false) {
         val parsed = AnsiColorParser.parse(raw, defaultColor)
         val entry = TermLine(parsed, parsed.text)
         if (replaceLast && lines.isNotEmpty()) {
             lines[lines.lastIndex] = entry
         } else {
             lines.add(entry)
-            if (lines.size > 2000) lines.removeAt(0)
+            if (lines.size > 2500) lines.removeAt(0)
         }
     }
 
@@ -141,7 +145,7 @@ fun TerminalScreen(
         activeStdin = null
         if (running) {
             running = false
-            appendLine("^C [terminated]", AccentRose)
+            appendLine("^C", AccentRose)
         }
     }
 
@@ -153,8 +157,15 @@ fun TerminalScreen(
         }
     }
 
-    LaunchedEffect(lines.size) {
-        if (lines.isNotEmpty()) listState.scrollToItem(lines.lastIndex)
+    LaunchedEffect(lines.size, cmd) {
+        listState.scrollToItem(lines.size)
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching {
+            focusRequester.requestFocus()
+            keyboard?.show()
+        }
     }
 
     fun sendToActiveProcess(text: String) {
@@ -165,14 +176,26 @@ fun TerminalScreen(
                 os.flush()
             }
         }
-        appendLine("> $text", AccentCyan)
+        appendLine(text, TERM_TEXT)
+    }
+
+    fun promptText(): String {
+        val shortCwd = if (cwd == "/") "/" else cwd
+        val sym = when {
+            mode == AccessMode.ROOT -> "#"
+            mode == AccessMode.SHIZUKU -> "S$"
+            else -> "$"
+        }
+        return "[ $shortCwd ] $sym "
     }
 
     fun runCmd(input: String, overrideMode: AccessMode? = null) {
         val trimmed = input.trim()
-        if (trimmed.isEmpty() && !running) return
+        if (trimmed.isEmpty() && !running) {
+            appendLine(promptText(), PURE_WHITE)
+            return
+        }
 
-        // If a live process is running, route input straight into its STDIN!
         if (running && activeStdin != null) {
             cmd = ""
             sendToActiveProcess(input)
@@ -183,7 +206,7 @@ fun TerminalScreen(
         mode = runMode
         if (trimmed.isNotEmpty()) {
             history.add(0, trimmed)
-            if (history.size > 100) history.removeAt(history.lastIndex)
+            if (history.size > 150) history.removeAt(history.lastIndex)
             histIdx = -1
         }
         cmd = ""
@@ -192,19 +215,22 @@ fun TerminalScreen(
             lines.clear()
             return
         }
+        if (trimmed == "exit") {
+            onExitTerminal()
+            return
+        }
 
-        val promptChar = when (runMode) {
+        val sym = when (runMode) {
             AccessMode.ROOT -> "#"
             AccessMode.SHIZUKU -> "S$"
             AccessMode.LOCAL -> "$"
         }
-        appendLine("[$cwd] $promptChar $trimmed", AccentEmerald)
+        appendLine("[ $cwd ] $sym $trimmed", PURE_WHITE)
 
         if (trimmed.startsWith("cd ")) {
             val target = trimmed.removePrefix("cd ").trim().trim('"', '\'')
             val next = if (target.startsWith("/")) File(target) else File(cwd, target)
             cwd = runCatching { next.canonicalPath }.getOrDefault(target)
-            appendLine("cwd → $cwd", AccentCyan)
             return
         }
 
@@ -223,7 +249,7 @@ fun TerminalScreen(
                 }
                 if (out.isNotBlank()) {
                     out.lines().forEach { l ->
-                        val col = if (l.startsWith("ERR:") || l.startsWith("[exit ")) AccentRose else TERM_FG
+                        val col = if (l.startsWith("ERR:") || l.startsWith("[exit ")) AccentRose else TERM_TEXT
                         appendLine(l, col)
                     }
                 }
@@ -232,7 +258,6 @@ fun TerminalScreen(
             return
         }
 
-        // TRUE live streaming process with merged stdout+stderr & interactive stdin!
         running = true
         readerJob = scope.launch(Dispatchers.IO) {
             try {
@@ -259,18 +284,16 @@ fun TerminalScreen(
                     activeStdin = stdin
                 }
 
-                // Feed setup + command + exit marker (without closing stdin prematurely so interactive reads work!)
                 val scriptBlock = buildString {
                     append("$envPrefix\n")
                     append("cd $qCwd 2>/dev/null\n")
                     append("$trimmed\n")
-                    append("__ff_rc=\$?; echo \"[exit \$__ff_rc]\"\n")
+                    append("__ff_rc=\$?; [ \$__ff_rc -ne 0 ] && echo \"[exit \$__ff_rc]\"\n")
                     append("exit \$__ff_rc\n")
                 }
                 stdin.write(scriptBlock.toByteArray(Charsets.UTF_8))
                 stdin.flush()
 
-                // Stream raw chunks so prompts WITHOUT trailing newlines appear immediately!
                 val ins = proc.inputStream
                 val buf = ByteArray(4096)
                 val lineBuf = StringBuilder()
@@ -283,25 +306,22 @@ fun TerminalScreen(
                     for (ch in chunk) {
                         when (ch) {
                             '\r' -> {
-                                // Carriage return for progress bars
                                 if (lineBuf.isNotEmpty()) {
-                                    val snapshot = lineBuf.toString()
+                                    val snap = lineBuf.toString()
                                     val rep = overwriteLast
                                     withContext(Dispatchers.Main) {
-                                        appendLine(snapshot, TERM_FG, replaceLast = rep)
+                                        appendLine(snap, TERM_TEXT, replaceLast = rep)
                                     }
                                     lineBuf.clear()
                                     overwriteLast = true
                                 }
                             }
                             '\n' -> {
-                                val snapshot = lineBuf.toString()
+                                val snap = lineBuf.toString()
                                 val rep = overwriteLast
-                                val col = if (snapshot.startsWith("[exit ") && snapshot != "[exit 0]") AccentRose
-                                else if (snapshot == "[exit 0]") AccentEmerald
-                                else TERM_FG
+                                val col = if (snap.startsWith("[exit ")) AccentRose else TERM_TEXT
                                 withContext(Dispatchers.Main) {
-                                    appendLine(snapshot, col, replaceLast = rep)
+                                    appendLine(snap, col, replaceLast = rep)
                                 }
                                 lineBuf.clear()
                                 overwriteLast = false
@@ -309,12 +329,11 @@ fun TerminalScreen(
                             else -> lineBuf.append(ch)
                         }
                     }
-                    // Flush partial interactive prompt (e.g. "Select option: ") immediately!
                     if (lineBuf.isNotEmpty()) {
-                        val snapshot = lineBuf.toString()
+                        val snap = lineBuf.toString()
                         val rep = overwriteLast
                         withContext(Dispatchers.Main) {
-                            appendLine(snapshot, TERM_FG, replaceLast = rep)
+                            appendLine(snap, TERM_TEXT, replaceLast = rep)
                         }
                         overwriteLast = true
                     }
@@ -346,200 +365,251 @@ fun TerminalScreen(
         }
     }
 
-    Column(
-        Modifier
+    fun handleTypedChange(newVal: String) {
+        if (ctrlArmed && newVal.length > cmd.length) {
+            val ch = newVal.last().lowercaseChar()
+            ctrlArmed = false
+            when (ch) {
+                'c' -> killRunning()
+                'l' -> lines.clear()
+                'd' -> if (running) killRunning() else onExitTerminal()
+            }
+            return
+        }
+        if (altArmed) altArmed = false
+        cmd = newVal
+    }
+
+    // Pure #000000 Termux-identical fullscreen terminal!
+    Box(
+        modifier = Modifier
             .fillMaxSize()
-            .background(TERM_BG)
-            .imePadding()
+            .background(PURE_BLACK)
+            .statusBarsPadding()
             .navigationBarsPadding()
+            .imePadding()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                focusRequester.requestFocus()
+                keyboard?.show()
+            }
     ) {
-        // Sleek compact top status & control bar
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .background(TERM_BAR)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            // Mode pills
-            AccessMode.entries.forEach { m ->
-                val sel = mode == m
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (sel) Color(0xFF1E3A5F) else TERM_KEY_BG)
-                        .clickable {
-                            if (m == AccessMode.SHIZUKU && PrivilegedManager.shizukuService == null) {
-                                PrivilegedManager.requestShizukuPermission()
-                            }
-                            mode = m
-                        }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
+        Column(Modifier.fillMaxSize()) {
+            // Terminal output + inline active prompt with blinking white block cursor █
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            ) {
+                itemsIndexed(lines, key = { idx, _ -> idx }, contentType = { _, _ -> "t" }) { _, l ->
                     Text(
-                        m.label,
-                        fontSize = 11.5.sp,
-                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (sel) AccentCyan else Color(0xFF9AA0A6)
+                        text = l.text,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = fontSizeSp.sp,
+                        lineHeight = (fontSizeSp * 1.3f).sp
                     )
                 }
-            }
-            if (running) {
-                Box(
-                    Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(AccentEmerald)
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = { fontSizeSp = (fontSizeSp - 1f).coerceAtLeast(9f) }, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Outlined.TextDecrease, "Smaller", tint = Color(0xFFCBD5E1), modifier = Modifier.size(17.dp))
-            }
-            IconButton(onClick = { fontSizeSp = (fontSizeSp + 1f).coerceAtMost(20f) }, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Outlined.TextIncrease, "Larger", tint = Color(0xFFCBD5E1), modifier = Modifier.size(17.dp))
-            }
-            if (running) {
-                IconButton(onClick = { killRunning() }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Outlined.StopCircle, "Stop", tint = AccentRose, modifier = Modifier.size(19.dp))
-                }
-            }
-            IconButton(onClick = {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("terminal", lines.joinToString("\n") { it.plain }))
-                onToast("Copied terminal output")
-            }, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Outlined.ContentCopy, "Copy", tint = Color(0xFFCBD5E1), modifier = Modifier.size(17.dp))
-            }
-            IconButton(onClick = { lines.clear() }, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Outlined.DeleteSweep, "Clear", tint = Color(0xFFCBD5E1), modifier = Modifier.size(18.dp))
-            }
-        }
-        HorizontalDivider(color = DarkDivider, thickness = 0.5.dp)
-
-        // Full-bleed ANSI terminal output buffer
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp)
-        ) {
-            itemsIndexed(lines, key = { idx, _ -> idx }, contentType = { _, _ -> "term_line" }) { _, l ->
-                Text(
-                    text = l.text,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = fontSizeSp.sp,
-                    lineHeight = (fontSizeSp * 1.35f).sp
-                )
-            }
-        }
-
-        // Termux-style quick keys / command bar
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .background(TERM_BAR)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            if (running) {
-                TermKeyChip("CTRL+C", AccentRose) { killRunning() }
-                TermKeyChip("Enter") { sendToActiveProcess("") }
-                TermKeyChip("y") { sendToActiveProcess("y") }
-                TermKeyChip("n") { sendToActiveProcess("n") }
-                TermKeyChip("1") { sendToActiveProcess("1") }
-                TermKeyChip("2") { sendToActiveProcess("2") }
-                TermKeyChip("0") { sendToActiveProcess("0") }
-            } else {
-                TermKeyChip("ls -la") { runCmd("ls -la --color=always") }
-                TermKeyChip("id") { runCmd("id") }
-                TermKeyChip("pwd") { runCmd("pwd") }
-                TermKeyChip("df -h") { runCmd("df -h") }
-                TermKeyChip("color-test", AccentCyan) {
-                    runCmd("printf '\\033[1;31mRed \\033[32mGreen \\033[33mYellow \\033[34mBlue \\033[35mMag \\033[36mCyan \\033[38;5;208m256 \\033[38;2;255;100;200mRGB\\033[0m\\n'")
-                }
-                TermKeyChip("↑") {
-                    if (history.isNotEmpty()) {
-                        histIdx = (histIdx + 1).coerceAtMost(history.lastIndex)
-                        cmd = history[histIdx]
-                    }
-                }
-                TermKeyChip("/") { cmd += "/" }
-                TermKeyChip("-") { cmd += "-" }
-                TermKeyChip("|") { cmd += " | " }
-                TermKeyChip("clear") { lines.clear() }
-            }
-        }
-
-        // Sleek inline terminal prompt bar (works as BOTH shell command line AND live script STDIN!)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF12151B))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                when {
-                    running -> ">"
-                    mode == AccessMode.ROOT -> "#"
-                    mode == AccessMode.SHIZUKU -> "S$"
-                    else -> "$"
-                },
-                color = if (running) AccentCyan else AccentEmerald,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                modifier = Modifier.padding(end = 8.dp)
-            )
-            BasicTextField(
-                value = cmd,
-                onValueChange = { cmd = it },
-                singleLine = true,
-                textStyle = TextStyle(
-                    color = TERM_FG,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp
-                ),
-                cursorBrush = SolidColor(AccentCyan),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { runCmd(cmd) }),
-                decorationBox = { inner ->
-                    if (cmd.isEmpty()) {
+                item(key = "__prompt__") {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        val activePrompt = if (running) "" else promptText()
                         Text(
-                            if (running) "Send input to running script…" else "Enter command…",
-                            color = Color(0xFF64748B),
+                            text = buildAnnotatedString {
+                                append(activePrompt)
+                                addStyle(SpanStyle(color = PURE_WHITE), 0, activePrompt.length)
+                                val start = length
+                                append(cmd)
+                                addStyle(SpanStyle(color = TERM_TEXT), start, length)
+                            },
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp
+                            fontSize = fontSizeSp.sp,
+                            lineHeight = (fontSizeSp * 1.3f).sp
+                        )
+                        // Signature solid blinking white block cursor █
+                        Box(
+                            modifier = Modifier
+                                .alpha(cursorAlpha)
+                                .width((fontSizeSp * 0.62f).dp)
+                                .height((fontSizeSp * 1.2f).dp)
+                                .background(PURE_WHITE)
                         )
                     }
-                    inner()
-                },
-                modifier = Modifier.weight(1f)
+                }
+            }
+
+            // Invisible focused input capturing real keyboard typing
+            BasicTextField(
+                value = cmd,
+                onValueChange = ::handleTypedChange,
+                singleLine = true,
+                textStyle = TextStyle(color = Color.Transparent, fontSize = 1.sp),
+                cursorBrush = SolidColor(Color.Transparent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { runCmd(cmd) }),
+                modifier = Modifier
+                    .size(1.dp)
+                    .focusRequester(focusRequester)
             )
-            IconButton(onClick = { runCmd(cmd) }, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.AutoMirrored.Outlined.Send, "Send", tint = AccentCyan, modifier = Modifier.size(20.dp))
+
+            // Exact 2-row Termux-style Extra Keys Bar (Screenshot 2!)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PURE_BLACK)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ExtraKey("Esc", Modifier.weight(1f)) {
+                        if (running) killRunning() else cmd = ""
+                    }
+                    ExtraKey("/", Modifier.weight(1f)) { cmd += "/" }
+                    ExtraKey("-", Modifier.weight(1f)) { cmd += "-" }
+                    ExtraKey("PgUp", Modifier.weight(1f)) {
+                        scope.launch {
+                            listState.scrollToItem((listState.firstVisibleItemIndex - 15).coerceAtLeast(0))
+                        }
+                    }
+                    ExtraKey("Home", Modifier.weight(1f)) {
+                        scope.launch { listState.scrollToItem(0) }
+                    }
+                    ExtraKey("↑", Modifier.weight(1f)) {
+                        if (history.isNotEmpty()) {
+                            histIdx = (histIdx + 1).coerceAtMost(history.lastIndex)
+                            cmd = history[histIdx]
+                        }
+                    }
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        ExtraKey("≡", Modifier.fillMaxWidth()) { showMenu = true }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            AccessMode.entries.forEach { m ->
+                                DropdownMenuItem(
+                                    text = { Text("Mode: ${m.label}${if (mode == m) " ✓" else ""}") },
+                                    onClick = {
+                                        showMenu = false
+                                        if (m == AccessMode.SHIZUKU && PrivilegedManager.shizukuService == null) {
+                                            PrivilegedManager.requestShizukuPermission()
+                                        }
+                                        mode = m
+                                    }
+                                )
+                            }
+                            HorizontalDivider()
+                            if (running) {
+                                DropdownMenuItem(
+                                    text = { Text("Stop running (Ctrl+C)", color = AccentRose) },
+                                    onClick = { showMenu = false; killRunning() }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("ANSI Color Test") },
+                                onClick = {
+                                    showMenu = false
+                                    runCmd("printf '\\033[1;31mRed \\033[32mGreen \\033[33mYellow \\033[34mBlue \\033[35mMag \\033[36mCyan \\033[38;5;208m256 \\033[38;2;255;100;200mRGB\\033[0m\\n'")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Font larger (+)") },
+                                onClick = { showMenu = false; fontSizeSp = (fontSizeSp + 1f).coerceAtMost(22f) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Font smaller (-)") },
+                                onClick = { showMenu = false; fontSizeSp = (fontSizeSp - 1f).coerceAtLeast(9f) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Copy all output") },
+                                onClick = {
+                                    showMenu = false
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("terminal", lines.joinToString("\n") { it.plain }))
+                                    onToast("Copied terminal output")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Clear screen") },
+                                onClick = { showMenu = false; lines.clear() }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Exit terminal") },
+                                onClick = { showMenu = false; onExitTerminal() }
+                            )
+                        }
+                    }
+                    ExtraKey("End", Modifier.weight(1f)) {
+                        scope.launch { listState.scrollToItem(lines.size) }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ExtraKey("Tab", Modifier.weight(1f)) { cmd += "\t" }
+                    ExtraKey(
+                        label = "Ctrl",
+                        modifier = Modifier.weight(1f),
+                        active = ctrlArmed
+                    ) { ctrlArmed = !ctrlArmed }
+                    ExtraKey(
+                        label = "Alt",
+                        modifier = Modifier.weight(1f),
+                        active = altArmed
+                    ) { altArmed = !altArmed }
+                    ExtraKey("PgDn", Modifier.weight(1f)) {
+                        scope.launch {
+                            listState.scrollToItem((listState.firstVisibleItemIndex + 15).coerceAtMost(lines.size))
+                        }
+                    }
+                    ExtraKey("←", Modifier.weight(1f)) {
+                        if (cmd.isNotEmpty()) cmd = cmd.dropLast(1)
+                    }
+                    ExtraKey("↓", Modifier.weight(1f)) {
+                        if (histIdx > 0) {
+                            histIdx--
+                            cmd = history[histIdx]
+                        } else {
+                            histIdx = -1
+                            cmd = ""
+                        }
+                    }
+                    ExtraKey("→", Modifier.weight(1f)) { runCmd(cmd) }
+                    ExtraKey("⇄", Modifier.weight(1f)) {
+                        focusRequester.requestFocus()
+                        keyboard?.show()
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun TermKeyChip(
+private fun ExtraKey(
     label: String,
-    tint: Color = Color(0xFFD1D5DB),
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
     onClick: () -> Unit
 ) {
     Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(TERM_KEY_BG)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp)
+        modifier = modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(if (active) TopBarBlue.copy(alpha = 0.35f) else Color.Transparent)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        Text(label, color = tint, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
+        Text(
+            text = label,
+            color = if (active) AccentCyan else PURE_WHITE,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 1
+        )
     }
 }

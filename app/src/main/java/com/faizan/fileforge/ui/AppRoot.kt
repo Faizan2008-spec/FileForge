@@ -495,8 +495,9 @@ fun AppRoot(
     ) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = if (currentPage == AppPage.TERMINAL) Color.Black else MaterialTheme.colorScheme.background,
             topBar = {
+                if (currentPage != AppPage.TERMINAL) {
                 // Bright #3A95F2 signature blue top bar
                 Surface(
                     color = TopBarBlue,
@@ -636,12 +637,17 @@ fun AppRoot(
                         }
                     }
                 }
+                }
             }
         ) { padding ->
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
+                modifier = if (currentPage == AppPage.TERMINAL) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                }
             ) {
                 when (currentPage) {
                     AppPage.FILES -> FilesScreen(
@@ -690,10 +696,14 @@ fun AppRoot(
                         onRunScript = { scriptPath, runMode ->
                             val parent = File(scriptPath).parent ?: "/"
                             val qPath = "'" + scriptPath.replace("'", "'\\''") + "'"
-                            terminalCwd = parent
-                            termRunSeq++
-                            terminalAutoRun = Triple("sh $qPath", runMode, termRunSeq)
-                            openPage(AppPage.TERMINAL)
+                            scope.launch {
+                                val isElf = com.faizan.fileforge.core.StorageBackend.isElfBinary(scriptPath, runMode)
+                                val cmd = if (isElf) "chmod 755 $qPath && $qPath" else "sh $qPath"
+                                terminalCwd = parent
+                                termRunSeq++
+                                terminalAutoRun = Triple(cmd, runMode, termRunSeq)
+                                openPage(AppPage.TERMINAL)
+                            }
                         },
                         onActiveDirChanged = { activeLocalDir = it },
                         onToast = ::toast
@@ -705,10 +715,14 @@ fun AppRoot(
                         onRunScript = { scriptPath, runMode ->
                             val parent = File(scriptPath).parent ?: "/"
                             val qPath = "'" + scriptPath.replace("'", "'\\''") + "'"
-                            terminalCwd = parent
-                            termRunSeq++
-                            terminalAutoRun = Triple("sh $qPath", runMode, termRunSeq)
-                            openPage(AppPage.TERMINAL)
+                            scope.launch {
+                                val isElf = com.faizan.fileforge.core.StorageBackend.isElfBinary(scriptPath, runMode)
+                                val cmd = if (isElf) "chmod 755 $qPath && $qPath" else "sh $qPath"
+                                terminalCwd = parent
+                                termRunSeq++
+                                terminalAutoRun = Triple(cmd, runMode, termRunSeq)
+                                openPage(AppPage.TERMINAL)
+                            }
                         },
                         onToast = ::toast
                     )
@@ -743,6 +757,7 @@ fun AppRoot(
                     AppPage.TERMINAL -> TerminalScreen(
                         initialCwd = terminalCwd,
                         autoRunCommand = terminalAutoRun,
+                        onExitTerminal = { navigateBackPage() },
                         onToast = ::toast
                     )
 

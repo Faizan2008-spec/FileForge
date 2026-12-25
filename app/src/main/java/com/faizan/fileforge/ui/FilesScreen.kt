@@ -921,6 +921,9 @@ fun FilesScreen(
         var showSettingsMenu by remember { mutableStateOf(false) }
 
         val binDir = remember { File(context.filesDir, "usr/bin").absolutePath }
+        val isElf by produceState(initialValue = false, key1 = item.path, key2 = paneMode) {
+            value = StorageBackend.isElfBinary(item.path, paneMode)
+        }
 
         Dialog(onDismissRequest = { scriptItem = null }) {
             Surface(
@@ -933,9 +936,10 @@ fun FilesScreen(
                     Text(item.name, fontSize = 20.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "Please select the action you want to take",
+                        if (isElf) "ELF native executable detected — will run directly (chmod 755)"
+                        else "Please select the action you want to take",
                         fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isElf) AccentEmerald else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(

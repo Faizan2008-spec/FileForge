@@ -328,6 +328,32 @@ object StorageBackend {
             }
         }
 
+    suspend fun isElfBinary(path: String, mode: AccessMode): Boolean =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                when (mode) {
+                    AccessMode.LOCAL -> {
+                        val f = File(path)
+                        if (!f.exists() || f.length() < 4) return@runCatching false
+                        val hdr = ByteArray(4)
+                        f.inputStream().use { it.read(hdr) }
+                        hdr[0] == 0x7f.toByte() && hdr[1] == 0x45.toByte() &&
+                            hdr[2] == 0x4c.toByte() && hdr[3] == 0x46.toByte()
+                    }
+                    AccessMode.ROOT -> {
+                        val res = Shell.cmd("od -An -tx1 -N4 ${q(path)} 2>/dev/null || head -c 4 ${q(path)} | xxd -p 2>/dev/null").exec()
+                        val hex = res.out.joinToString("").replace(Regex("\\s+"), "").lowercase(Locale.ROOT)
+                        hex.startsWith("7f454c46")
+                    }
+                    AccessMode.SHIZUKU -> {
+                        val svc = PrivilegedManager.shizukuService ?: return@runCatching false
+                        val out = svc.execCommand("od -An -tx1 -N4 ${q(path)} 2>/dev/null", "/")
+                        out.replace(Regex("\\s+"), "").lowercase(Locale.ROOT).startsWith("7f454c46")
+                    }
+                }
+            }.getOrDefault(false)
+        }
+
     suspend fun checkScriptSyntax(path: String, mode: AccessMode): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
