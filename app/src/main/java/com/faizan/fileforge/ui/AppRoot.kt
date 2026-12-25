@@ -2,6 +2,7 @@ package com.faizan.fileforge.ui
 
 import android.os.Environment
 import android.os.StatFs
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -159,6 +160,30 @@ fun AppRoot(
     val extStorage = remember { Environment.getExternalStorageDirectory().absolutePath }
 
     var currentPage by remember { mutableStateOf(AppPage.FILES) }
+    val pageHistory = remember { mutableStateListOf<AppPage>() }
+    var lastBackPressMs by remember { mutableStateOf(0L) }
+    var filesBackHandle by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var networkBackHandle by remember { mutableStateOf<(() -> Boolean)?>(null) }
+
+    fun openPage(page: AppPage) {
+        if (currentPage != page) {
+            pageHistory.add(currentPage)
+            if (pageHistory.size > 30) pageHistory.removeAt(0)
+            currentPage = page
+        }
+    }
+
+    fun navigateBackPage(): Boolean {
+        return if (pageHistory.isNotEmpty()) {
+            currentPage = pageHistory.removeAt(pageHistory.lastIndex)
+            true
+        } else if (currentPage != AppPage.FILES) {
+            currentPage = AppPage.FILES
+            true
+        } else {
+            false
+        }
+    }
     var topStats by remember { mutableStateOf(TopBarStats(path = defaultHome)) }
     var showMenu by remember { mutableStateOf(false) }
 
@@ -196,8 +221,38 @@ fun AppRoot(
     fun jumpPane(path: String, mode: AccessMode? = null) {
         navSeq++
         navigateRequest = Triple(path, mode, navSeq)
+        pageHistory.clear()
         currentPage = AppPage.FILES
         scope.launch { drawerState.close() }
+    }
+
+    BackHandler(enabled = true) {
+        if (drawerState.isOpen) {
+            scope.launch { drawerState.close() }
+            return@BackHandler
+        }
+        if (showMenu) {
+            showMenu = false
+            return@BackHandler
+        }
+        if (currentPage == AppPage.NETWORK && (networkBackHandle?.invoke() == true)) {
+            return@BackHandler
+        }
+        if (currentPage != AppPage.FILES) {
+            navigateBackPage()
+            return@BackHandler
+        }
+        // On FILES screen: let FilesScreen handle selection / search / filter / folder history
+        if (filesBackHandle?.invoke() == true) {
+            return@BackHandler
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressMs < 2000L) {
+            onExitApp()
+        } else {
+            lastBackPressMs = now
+            toast("Press back again to exit")
+        }
     }
 
     val rootStat = remember(currentPage) {
@@ -269,7 +324,7 @@ fun AppRoot(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(Color.White.copy(alpha = 0.14f))
                                     .clickable {
-                                        currentPage = AppPage.NETWORK
+                                        openPage(AppPage.NETWORK)
                                         scope.launch { drawerState.close() }
                                     },
                                 contentAlignment = Alignment.Center
@@ -354,29 +409,29 @@ fun AppRoot(
                     AnimatedVisibility(toolsExpanded) {
                         Column {
                             DrawerItemRow(Icons.Filled.Apps, "App Management", isDark = isDarkTheme) {
-                                currentPage = AppPage.APPS; scope.launch { drawerState.close() }
+                                openPage(AppPage.APPS); scope.launch { drawerState.close() }
                             }
                             DrawerItemRow(Icons.Filled.PieChart, "Storage analysis", isDark = isDarkTheme) {
-                                currentPage = AppPage.STORAGE; scope.launch { drawerState.close() }
+                                openPage(AppPage.STORAGE); scope.launch { drawerState.close() }
                             }
                             DrawerItemRow(Icons.Filled.Security, "APK Inspector & Signer", isDark = isDarkTheme) {
-                                currentPage = AppPage.APK; scope.launch { drawerState.close() }
+                                openPage(AppPage.APK); scope.launch { drawerState.close() }
                             }
                             DrawerItemRow(Icons.Filled.FolderZip, "Archive Manager", isDark = isDarkTheme) {
-                                currentPage = AppPage.ARCHIVE; scope.launch { drawerState.close() }
+                                openPage(AppPage.ARCHIVE); scope.launch { drawerState.close() }
                             }
                             DrawerItemRow(Icons.Filled.Cloud, "Network / FTP / SFTP / SMB", isDark = isDarkTheme) {
-                                currentPage = AppPage.NETWORK; scope.launch { drawerState.close() }
+                                openPage(AppPage.NETWORK); scope.launch { drawerState.close() }
                             }
                             DrawerItemRow(Icons.Filled.Terminal, "Terminal emulator", isDark = isDarkTheme) {
                                 terminalCwd = topStats.path.ifEmpty { extStorage }
-                                currentPage = AppPage.TERMINAL; scope.launch { drawerState.close() }
+                                openPage(AppPage.TERMINAL); scope.launch { drawerState.close() }
                             }
                             DrawerItemRow(Icons.Filled.Description, "Text editor", isDark = isDarkTheme) {
-                                currentPage = AppPage.EDITOR; scope.launch { drawerState.close() }
+                                openPage(AppPage.EDITOR); scope.launch { drawerState.close() }
                             }
                             DrawerItemRow(Icons.Filled.Memory, "Device & Battery", isDark = isDarkTheme) {
-                                currentPage = AppPage.DEVICE; scope.launch { drawerState.close() }
+                                openPage(AppPage.DEVICE); scope.launch { drawerState.close() }
                             }
                             DrawerItemRow(Icons.Filled.DeleteOutline, "Recycle Bin", isDark = isDarkTheme) {
                                 val trash = File(extStorage, ".fileforge_trash").apply { mkdirs() }
@@ -394,10 +449,10 @@ fun AppRoot(
                     AnimatedVisibility(globalExpanded) {
                         Column(Modifier.navigationBarsPadding()) {
                             DrawerItemRow(Icons.Filled.History, "History Tasks", isDark = isDarkTheme) {
-                                currentPage = AppPage.HISTORY; scope.launch { drawerState.close() }
+                                openPage(AppPage.HISTORY); scope.launch { drawerState.close() }
                             }
                             DrawerItemRow(Icons.Filled.Settings, "Setting", isDark = isDarkTheme) {
-                                currentPage = AppPage.SETTINGS; scope.launch { drawerState.close() }
+                                openPage(AppPage.SETTINGS); scope.launch { drawerState.close() }
                             }
                         }
                     }
@@ -429,7 +484,7 @@ fun AppRoot(
                                 Icon(Icons.Outlined.Menu, "Menu", tint = Color.White)
                             }
                         } else {
-                            IconButton(onClick = { currentPage = AppPage.FILES }) {
+                            IconButton(onClick = { navigateBackPage() }) {
                                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = Color.White)
                             }
                         }
@@ -488,11 +543,11 @@ fun AppRoot(
                                     MenuRow(Icons.Outlined.Terminal, "Open Terminal") {
                                         showMenu = false
                                         terminalCwd = topStats.path.ifEmpty { extStorage }
-                                        currentPage = AppPage.TERMINAL
+                                        openPage(AppPage.TERMINAL)
                                     }
                                     MenuRow(Icons.Outlined.PieChart, "Storage analysis") {
                                         showMenu = false
-                                        currentPage = AppPage.STORAGE
+                                        openPage(AppPage.STORAGE)
                                     }
                                     DropdownMenuItem(
                                         text = {
@@ -531,7 +586,7 @@ fun AppRoot(
                                     }
                                     MenuRow(Icons.Outlined.Settings, "Setting") {
                                         showMenu = false
-                                        currentPage = AppPage.SETTINGS
+                                        openPage(AppPage.SETTINGS)
                                     }
                                     MenuRow(Icons.AutoMirrored.Outlined.ExitToApp, "Exit") {
                                         showMenu = false
@@ -562,21 +617,22 @@ fun AppRoot(
                         hasStoragePermission = hasStoragePermission,
                         onRequestStoragePermission = onRequestStoragePermission,
                         onStatsChanged = { topStats = it },
+                        onRegisterBackHandler = { filesBackHandle = it },
                         onOpenInEditor = { path, mode ->
                             editorTarget = path to mode
-                            currentPage = AppPage.EDITOR
+                            openPage(AppPage.EDITOR)
                         },
                         onOpenArchive = { path ->
                             archiveTarget = path
-                            currentPage = AppPage.ARCHIVE
+                            openPage(AppPage.ARCHIVE)
                         },
                         onOpenApk = { path ->
                             apkTarget = path
-                            currentPage = AppPage.APK
+                            openPage(AppPage.APK)
                         },
                         onOpenTerminal = { dir ->
                             terminalCwd = dir
-                            currentPage = AppPage.TERMINAL
+                            openPage(AppPage.TERMINAL)
                         },
                         onActiveDirChanged = { activeLocalDir = it },
                         onToast = ::toast
@@ -606,6 +662,7 @@ fun AppRoot(
 
                     AppPage.NETWORK -> NetworkScreen(
                         localDownloadDir = activeLocalDir,
+                        onRegisterBackHandler = { networkBackHandle = it },
                         onToast = ::toast
                     )
 
@@ -619,7 +676,7 @@ fun AppRoot(
                     AppPage.APPS -> AppManagerScreen(
                         onInspectApk = { path ->
                             apkTarget = path
-                            currentPage = AppPage.APK
+                            openPage(AppPage.APK)
                         },
                         onToast = ::toast
                     )

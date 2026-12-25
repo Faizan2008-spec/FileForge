@@ -39,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +70,7 @@ import java.util.UUID
 @Composable
 fun NetworkScreen(
     localDownloadDir: String,
+    onRegisterBackHandler: ((() -> Boolean) -> Unit) = {},
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -93,6 +95,22 @@ fun NetworkScreen(
                 }
                 .onFailure { onToast("${conn.protocol.label} error: ${it.message}") }
             loading = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        onRegisterBackHandler {
+            val c = activeConn ?: return@onRegisterBackHandler false
+            val base = c.basePath.ifBlank { "/" }.trimEnd('/').ifEmpty { "/" }
+            val cur = remotePath.trimEnd('/').ifEmpty { "/" }
+            if (cur != base && cur != "/") {
+                val parent = cur.substringBeforeLast('/').ifEmpty { "/" }
+                loadRemote(c, parent)
+            } else {
+                activeConn = null
+                entries = emptyList()
+            }
+            true
         }
     }
 

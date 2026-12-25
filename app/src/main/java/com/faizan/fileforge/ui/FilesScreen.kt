@@ -119,6 +119,7 @@ fun FilesScreen(
     hasStoragePermission: () -> Boolean,
     onRequestStoragePermission: () -> Unit,
     onStatsChanged: (TopBarStats) -> Unit,
+    onRegisterBackHandler: ((() -> Boolean) -> Unit),
     onOpenInEditor: (String, AccessMode) -> Unit,
     onOpenArchive: (String) -> Unit,
     onOpenApk: (String) -> Unit,
@@ -251,6 +252,42 @@ fun FilesScreen(
 
     LaunchedEffect(sortDialogSeq) {
         if (sortDialogSeq > 0) showSortDialog = true
+    }
+
+    LaunchedEffect(Unit) {
+        onRegisterBackHandler {
+            when {
+                showSearch -> {
+                    showSearch = false
+                    searchResults = null
+                    true
+                }
+                showFilter -> {
+                    showFilter = false
+                    filterQuery = ""
+                    true
+                }
+                activePane.selected.isNotEmpty() -> {
+                    activePane.selected.clear()
+                    true
+                }
+                activePane.backStack.isNotEmpty() -> {
+                    val prev = activePane.backStack.removeAt(activePane.backStack.lastIndex)
+                    activePane.forwardStack.add(activePane.path)
+                    activePane.path = prev
+                    reload(activePane)
+                    true
+                }
+                activePane.path != initialDir && activePane.path != "/" -> {
+                    val parent = File(activePane.path).parent ?: "/"
+                    if (parent != activePane.path) {
+                        navigateTo(activePane, parent, recordHistory = false)
+                        true
+                    } else false
+                }
+                else -> false
+            }
+        }
     }
 
     fun openItem(pane: DualPaneState, item: FileItem) {
