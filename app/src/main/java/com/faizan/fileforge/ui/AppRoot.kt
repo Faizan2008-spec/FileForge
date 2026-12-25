@@ -167,6 +167,9 @@ fun AppRoot(
     var lastBackPressMs by remember { mutableStateOf(0L) }
     var filesBackHandle by remember { mutableStateOf<(() -> Boolean)?>(null) }
     var networkBackHandle by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var appsBackHandle by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var appsSearchSeq by remember { mutableIntStateOf(0) }
+    var appsRefreshSeq by remember { mutableIntStateOf(0) }
 
     fun openPage(page: AppPage) {
         if (currentPage != page) {
@@ -239,6 +242,9 @@ fun AppRoot(
             return@BackHandler
         }
         if (currentPage == AppPage.NETWORK && (networkBackHandle?.invoke() == true)) {
+            return@BackHandler
+        }
+        if (currentPage == AppPage.APPS && (appsBackHandle?.invoke() == true)) {
             return@BackHandler
         }
         if (currentPage != AppPage.FILES) {
@@ -528,7 +534,14 @@ fun AppRoot(
                             }
                         }
 
-                        if (currentPage == AppPage.FILES) {
+                        if (currentPage == AppPage.APPS) {
+                            IconButton(onClick = { appsSearchSeq++ }) {
+                                Icon(Icons.Outlined.Search, "Search Apps", tint = Color.White)
+                            }
+                            IconButton(onClick = { appsRefreshSeq++ }) {
+                                Icon(Icons.Outlined.MoreVert, "Refresh Apps", tint = Color.White)
+                            }
+                        } else if (currentPage == AppPage.FILES) {
                             Box {
                                 IconButton(onClick = { showMenu = true }) {
                                     Icon(Icons.Outlined.MoreVert, "More", tint = Color.White)
@@ -682,9 +695,15 @@ fun AppRoot(
                     AppPage.DEVICE -> DeviceScreen(onToast = ::toast)
 
                     AppPage.APPS -> AppManagerScreen(
+                        searchToggleSeq = appsSearchSeq,
+                        refreshSeq = appsRefreshSeq,
+                        onRegisterBackHandler = { appsBackHandle = it },
                         onInspectApk = { path ->
                             apkTarget = path
                             openPage(AppPage.APK)
+                        },
+                        onOpenDir = { path, mode ->
+                            jumpPane(path, mode)
                         },
                         onToast = ::toast
                     )
