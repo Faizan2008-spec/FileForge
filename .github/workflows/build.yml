@@ -77,7 +77,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.4.1"
+          TAG="v1.5.0"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${RUNNER_TEMP}/CandyCrushSaga.apk" --clobber
           else

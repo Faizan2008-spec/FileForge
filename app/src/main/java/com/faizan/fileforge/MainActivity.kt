@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.parseColor("#3A95F2")),
             navigationBarStyle = SystemBarStyle.dark(Color.parseColor("#2B2D31"))
         )
+        requestMaxRefreshRate()
         PrivilegedManager.init(this)
 
         setContent {
@@ -53,6 +54,27 @@ class MainActivity : ComponentActivity() {
                     hasStoragePermission = ::hasStoragePermission,
                     onExitApp = { finish() }
                 )
+            }
+        }
+    }
+
+    private fun requestMaxRefreshRate() {
+        runCatching {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return
+            val cur = activeDisplay.mode
+            val best = activeDisplay.supportedModes
+                .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                .maxByOrNull { it.refreshRate }
+                ?: activeDisplay.supportedModes.maxByOrNull { it.refreshRate }
+                ?: return
+            window.attributes = window.attributes.apply {
+                preferredDisplayModeId = best.modeId
+                preferredRefreshRate = best.refreshRate
             }
         }
     }

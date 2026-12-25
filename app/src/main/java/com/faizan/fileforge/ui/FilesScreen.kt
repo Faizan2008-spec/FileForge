@@ -406,25 +406,35 @@ fun FilesScreen(
                 Text("${activePane.selected.size} selected", color = TopBarBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(end = 6.dp))
                 IconButton(onClick = {
                     val sel = activePane.selected.toList()
+                    val srcMode = activePane.mode
+                    val dstMode = otherPane.mode
                     scope.launch {
                         var ok = 0
+                        var lastErr: String? = null
                         for (p in sel) {
                             val dst = "${otherPane.path.trimEnd('/')}/${p.substringAfterLast('/')}"
-                            if (StorageBackend.copy(p, dst, activePane.mode).isSuccess) ok++
+                            StorageBackend.copyBetween(p, dst, srcMode, dstMode)
+                                .onSuccess { ok++ }
+                                .onFailure { lastErr = it.message }
                         }
-                        onToast("Copied $ok/${sel.size} → other pane")
+                        onToast(if (ok == sel.size) "Copied $ok/${sel.size} → other pane" else "Copied $ok/${sel.size}: ${lastErr.orEmpty()}")
                         reload(otherPane); activePane.selected.clear()
                     }
                 }) { Icon(Icons.Outlined.ContentCopy, "Copy", modifier = Modifier.size(19.dp)) }
                 IconButton(onClick = {
                     val sel = activePane.selected.toList()
+                    val srcMode = activePane.mode
+                    val dstMode = otherPane.mode
                     scope.launch {
                         var ok = 0
+                        var lastErr: String? = null
                         for (p in sel) {
                             val dst = "${otherPane.path.trimEnd('/')}/${p.substringAfterLast('/')}"
-                            if (StorageBackend.rename(p, dst, activePane.mode).isSuccess) ok++
+                            StorageBackend.moveBetween(p, dst, srcMode, dstMode)
+                                .onSuccess { ok++ }
+                                .onFailure { lastErr = it.message }
                         }
-                        onToast("Moved $ok/${sel.size} → other pane")
+                        onToast(if (ok == sel.size) "Moved $ok/${sel.size} → other pane" else "Moved $ok/${sel.size}: ${lastErr.orEmpty()}")
                         reload(activePane); reload(otherPane)
                     }
                 }) { Icon(Icons.Outlined.DriveFileMove, "Move", modifier = Modifier.size(19.dp)) }
@@ -781,9 +791,11 @@ fun FilesScreen(
                         leftIcon = Icons.Outlined.ContentCopy, leftLabel = "Copy->",
                         onLeft = {
                             val dst = "${otherPane.path.trimEnd('/')}/${item.name}"
+                            val srcMode = activePane.mode
+                            val dstMode = otherPane.mode
                             dialogItem = null
                             scope.launch {
-                                StorageBackend.copy(item.path, dst, activePane.mode)
+                                StorageBackend.copyBetween(item.path, dst, srcMode, dstMode)
                                     .onSuccess { onToast("Copied → ${otherPane.path}"); reload(otherPane) }
                                     .onFailure { onToast(it.message ?: "Copy failed") }
                             }
@@ -791,9 +803,11 @@ fun FilesScreen(
                         rightIcon = Icons.Outlined.ContentCut, rightLabel = "Move->",
                         onRight = {
                             val dst = "${otherPane.path.trimEnd('/')}/${item.name}"
+                            val srcMode = activePane.mode
+                            val dstMode = otherPane.mode
                             dialogItem = null
                             scope.launch {
-                                StorageBackend.rename(item.path, dst, activePane.mode)
+                                StorageBackend.moveBetween(item.path, dst, srcMode, dstMode)
                                     .onSuccess { onToast("Moved → ${otherPane.path}"); reload(activePane); reload(otherPane) }
                                     .onFailure { onToast(it.message ?: "Move failed") }
                             }

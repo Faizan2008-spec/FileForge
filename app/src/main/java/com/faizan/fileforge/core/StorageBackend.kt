@@ -165,17 +165,76 @@ object StorageBackend {
         }
     }
 
-    suspend fun rename(fromPath: String, toPath: String, mode: AccessMode): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val ok = when (mode) {
-                    AccessMode.LOCAL -> File(fromPath).renameTo(File(toPath))
-                    AccessMode.ROOT -> Shell.cmd("mv ${q(fromPath)} ${q(toPath)}").exec().isSuccess
-                    AccessMode.SHIZUKU -> PrivilegedManager.shizukuService?.renamePath(fromPath, toPath) ?: false
+    private fun pickEffectiveMode(srcMode: AccessMode, dstMode: AccessMode): AccessMode = when {
+        srcMode == AccessMode.ROOT || dstMode == AccessMode.ROOT -> AccessMode.ROOT
+        srcMode == AccessMode.SHIZUKU || dstMode == AccessMode.SHIZUKU -> AccessMode.SHIZUKU
+        else -> AccessMode.LOCAL
+    }
+
+    suspend fun moveBetween(
+        fromPath: String,
+        toPath: String,
+        srcMode: AccessMode,
+        dstMode: AccessMode
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val mode = pickEffectiveMode(srcMode, dstMode)
+            val srcFile = File(fromPath)
+            val dstFile = File(toPath)
+            if (fromPath == toPath) return@runCatching
+            when (mode) {
+                AccessMode.LOCAL -> {
+                    dstFile.parentFile?.mkdirs()
+                    // Fast O(1) rename first
+                    if (srcFile.renameTo(dstFile)) return@runCatching
+                    // Fallback for cross-filesystem / Android FUSE moves: copy + verify + delete
+                    if (srcFile.isDirectory) {
+                        srcFile.copyRecursively(dstFile, overwrite = true)
+                        if (!dstFile.exists() || !srcFile.deleteRecursively()) {
+                            throw IllegalStateException("Move fallback failed (check permissions)")
+                        }
+                    } else {
+                        val expectedLen = srcFile.length()
+                        srcFile.copyTo(dstFile, overwrite = true)
+                        if (!dstFile.exists() || dstFile.length() != expectedLen) {
+                            throw IllegalStateException("Copy verification failed")
+                        }
+                        if (!srcFile.delete()) {
+                            throw IllegalStateException("Copied, but could not remove source")
+                        }
+                    }
                 }
-                if (!ok) throw IllegalStateException("Failed to rename: $fromPath")
+                AccessMode.ROOT -> {
+                    val mv = Shell.cmd("mv -f ${q(fromPath)} ${q(toPath)}").exec()
+                    if (mv.isSuccess) return@runCatching
+                    // Fallback for cross-filesystem / read-only mount errors
+                    val cp = Shell.cmd("cp -af ${q(fromPath)} ${q(toPath)} && rm -rf ${q(fromPath)}").exec()
+                    if (!cp.isSuccess) {
+                        val err = (cp.err + mv.err).joinToString(" ").trim()
+                        throw IllegalStateException(err.ifEmpty { "Root move failed (destination may be read-only)" })
+                    }
+                }
+                AccessMode.SHIZUKU -> {
+                    val svc = PrivilegedManager.shizukuService
+                        ?: throw IllegalStateException("Shizuku service not connected")
+                    if (svc.renamePath(fromPath, toPath)) return@runCatching
+                    if (!svc.copyPath(fromPath, toPath) || !svc.deletePath(fromPath)) {
+                        throw IllegalStateException("Shizuku move failed: $fromPath → $toPath")
+                    }
+                }
             }
         }
+    }
+
+    suspend fun copyBetween(
+        fromPath: String,
+        toPath: String,
+        srcMode: AccessMode,
+        dstMode: AccessMode
+    ): Result<Unit> = copy(fromPath, toPath, pickEffectiveMode(srcMode, dstMode))
+
+    suspend fun rename(fromPath: String, toPath: String, mode: AccessMode): Result<Unit> =
+        moveBetween(fromPath, toPath, mode, mode)
 
     suspend fun copy(fromPath: String, toPath: String, mode: AccessMode): Result<Unit> =
         withContext(Dispatchers.IO) {
@@ -191,7 +250,7 @@ object StorageBackend {
                             true
                         }
                     }
-                    AccessMode.ROOT -> Shell.cmd("cp -rf ${q(fromPath)} ${q(toPath)}").exec().isSuccess
+                    AccessMode.ROOT -> Shell.cmd("cp -af ${q(fromPath)} ${q(toPath)}").exec().isSuccess
                     AccessMode.SHIZUKU -> PrivilegedManager.shizukuService?.copyPath(fromPath, toPath) ?: false
                 }
                 if (!ok) throw IllegalStateException("Failed to copy: $fromPath")

@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,16 +44,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.faizan.fileforge.core.AnsiColorParser
 import com.faizan.fileforge.core.PrivilegedManager
 import com.faizan.fileforge.model.AccessMode
 import com.faizan.fileforge.ui.theme.AccentCyan
 import com.faizan.fileforge.ui.theme.AccentEmerald
 import com.faizan.fileforge.ui.theme.AccentRose
-import com.faizan.fileforge.ui.theme.SlateBg
 import com.faizan.fileforge.ui.theme.SlateCard
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
@@ -60,7 +63,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private data class TermLine(val text: String, val color: Color)
+@Immutable
+private data class TermLine(val text: AnnotatedString, val plain: String)
+
+private val TERM_BG = Color(0xFF0F1115)
+private val TERM_FG = Color(0xFFE2E8F0)
 
 @Composable
 fun TerminalScreen(
@@ -77,7 +84,13 @@ fun TerminalScreen(
     var running by remember { mutableStateOf(false) }
     val lines = remember {
         mutableStateListOf(
-            TermLine("FileForge Shell ready. Switch mode: Local / Root / Shizuku.", AccentCyan)
+            TermLine(
+                AnsiColorParser.parse(
+                    "\u001B[1;36mFileForge Shell\u001B[0m — \u001B[32m16\u001B[0m/\u001B[38;5;214m256\u001B[0m/\u001B[38;2;255;105;180mTrueColor\u001B[0m ANSI enabled. Switch: Local / Root / Shizuku.",
+                    TERM_FG
+                ),
+                "FileForge Shell — 16/256/TrueColor ANSI enabled. Switch: Local / Root / Shizuku."
+            )
         )
     }
     val history = remember { mutableStateListOf<String>() }
@@ -85,6 +98,10 @@ fun TerminalScreen(
 
     LaunchedEffect(lines.size) {
         if (lines.isNotEmpty()) listState.animateScrollToItem(lines.lastIndex)
+    }
+
+    fun appendPlain(msg: String, color: Color = TERM_FG) {
+        lines.add(TermLine(AnnotatedString(msg, SpanStyle(color = color)), msg))
     }
 
     fun runCmd(input: String) {
@@ -104,56 +121,68 @@ fun TerminalScreen(
             AccessMode.SHIZUKU -> "S$"
             AccessMode.LOCAL -> "$"
         }
-        lines.add(TermLine("[$cwd] $prompt $trimmed", AccentEmerald))
+        appendPlain("[$cwd] $prompt $trimmed", AccentEmerald)
 
         if (trimmed.startsWith("cd ")) {
             val target = trimmed.removePrefix("cd ").trim().trim('"', '\'')
             val next = if (target.startsWith("/")) File(target) else File(cwd, target)
             cwd = runCatching { next.canonicalPath }.getOrDefault(target)
-            lines.add(TermLine("cwd → $cwd", AccentCyan))
+            appendPlain("cwd → $cwd", AccentCyan)
             return
         }
 
         scope.launch {
             running = true
-            val output = withContext(Dispatchers.IO) {
-                runCatching {
+            val parsedLines = withContext(Dispatchers.IO) {
+                val rawOut = runCatching {
                     when (mode) {
                         AccessMode.LOCAL -> {
                             val dir = File(cwd).takeIf { it.isDirectory } ?: File("/")
-                            val p = ProcessBuilder("sh", "-c", trimmed)
+                            val pb = ProcessBuilder("sh", "-c", trimmed)
                                 .directory(dir)
                                 .redirectErrorStream(true)
-                                .start()
+                            pb.environment().apply {
+                                put("TERM", "xterm-256color")
+                                put("COLORTERM", "truecolor")
+                                put("CLICOLOR", "1")
+                                put("CLICOLOR_FORCE", "1")
+                                put("FORCE_COLOR", "1")
+                            }
+                            val p = pb.start()
                             val text = p.inputStream.bufferedReader().readText()
                             val code = p.waitFor()
                             if (code == 0) text else "$text\n[exit $code]"
                         }
                         AccessMode.ROOT -> {
                             val qCwd = "'" + cwd.replace("'", "'\\''") + "'"
-                            val res = Shell.cmd("cd $qCwd 2>/dev/null; $trimmed").exec()
+                            val env = "TERM=xterm-256color COLORTERM=truecolor CLICOLOR_FORCE=1 FORCE_COLOR=1"
+                            val res = Shell.cmd("cd $qCwd 2>/dev/null; $env sh -c '${trimmed.replace("'", "'\\''")}'").exec()
                             val out = (res.out + res.err).joinToString("\n")
                             if (res.isSuccess) out else "$out\n[exit ${res.code}]"
                         }
                         AccessMode.SHIZUKU -> {
                             val svc = PrivilegedManager.shizukuService
                                 ?: return@runCatching "ERR: Shizuku service not connected"
-                            svc.execCommand(trimmed, cwd)
+                            val env = "TERM=xterm-256color COLORTERM=truecolor CLICOLOR_FORCE=1 FORCE_COLOR=1"
+                            svc.execCommand("$env $trimmed", cwd)
                         }
                     }
                 }.getOrElse { "ERR: ${it.message}" }
-            }
-            if (output.isNotBlank()) {
-                output.lines().take(500).forEach { l ->
-                    val col = if (l.startsWith("ERR:") || l.startsWith("[exit ")) AccentRose else Color(0xFFE2E8F0)
-                    lines.add(TermLine(l, col))
+
+                if (rawOut.isBlank()) emptyList()
+                else rawOut.lines().take(600).map { line ->
+                    val defaultCol = if (line.startsWith("ERR:") || line.startsWith("[exit ")) AccentRose else TERM_FG
+                    val styled = AnsiColorParser.parse(line, defaultCol)
+                    TermLine(styled, styled.text)
                 }
             }
+            lines.addAll(parsedLines)
+            while (lines.size > 1500) lines.removeAt(0)
             running = false
         }
     }
 
-    Column(Modifier.fillMaxSize().background(SlateBg)) {
+    Column(Modifier.fillMaxSize().background(TERM_BG)) {
         Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
             Row(
                 Modifier
@@ -178,7 +207,7 @@ fun TerminalScreen(
                 Spacer(Modifier.width(8.dp))
                 IconButton(onClick = {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("shell", lines.joinToString("\n") { it.text }))
+                    cm.setPrimaryClip(ClipData.newPlainText("shell", lines.joinToString("\n") { it.plain }))
                     onToast("Copied output")
                 }) { Icon(Icons.Outlined.ContentCopy, "Copy") }
                 IconButton(onClick = { lines.clear() }) {
@@ -194,10 +223,9 @@ fun TerminalScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
-            items(lines) { l ->
+            items(lines, contentType = { "term_line" }) { l ->
                 Text(
-                    l.text,
-                    color = l.color,
+                    text = l.text,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -205,7 +233,7 @@ fun TerminalScreen(
             }
         }
 
-        // Quick command chips
+        // Quick command chips (with color flags + color test!)
         Row(
             Modifier
                 .fillMaxWidth()
@@ -214,8 +242,17 @@ fun TerminalScreen(
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf("ls -la", "pwd", "id", "uname -a", "df -h", "getprop ro.build.version.release", "clear").forEach { quick ->
-                FilterChip(selected = false, onClick = { runCmd(quick) }, label = { Text(quick, fontSize = 11.sp) })
+            val quickCmds = listOf(
+                "ls -la --color=always" to "ls -la",
+                "pwd" to "pwd",
+                "id" to "id",
+                "uname -a" to "uname -a",
+                "df -h" to "df -h",
+                "printf '\\033[1;31mRed \\033[32mGreen \\033[33mYellow \\033[34mBlue \\033[35mMag \\033[36mCyan \\033[38;5;208m256 \\033[38;2;255;100;200mRGB\\033[0m\\n'" to "color-test",
+                "clear" to "clear"
+            )
+            quickCmds.forEach { (exec, label) ->
+                FilterChip(selected = false, onClick = { runCmd(exec) }, label = { Text(label, fontSize = 11.sp) })
             }
             if (history.isNotEmpty()) {
                 FilterChip(
