@@ -163,6 +163,12 @@ fun AppRoot(
     val defaultHome = remember { bookmarkStore.launchHome() }
     val extStorage = remember { Environment.getExternalStorageDirectory().absolutePath }
 
+    // Hoisted dual-pane state so both panels and last-touched side ALWAYS survive page navigation!
+    val leftPane = remember { DualPaneState(defaultHome) }
+    val rightPane = remember { DualPaneState(defaultHome) }
+    val activePaneIdxState = remember { mutableIntStateOf(0) }
+    val panesInitialized = remember { mutableStateOf(false) }
+
     var currentPage by remember { mutableStateOf(AppPage.FILES) }
     val pageHistory = remember { mutableStateListOf<AppPage>() }
     var lastBackPressMs by remember { mutableStateOf(0L) }
@@ -227,6 +233,14 @@ fun AppRoot(
     }
 
     fun jumpPane(path: String, mode: AccessMode? = null) {
+        val target = if (activePaneIdxState.intValue == 0) leftPane else rightPane
+        if (mode != null) target.mode = mode
+        if (target.path != path) {
+            target.backStack.add(target.path)
+            if (target.backStack.size > 40) target.backStack.removeAt(0)
+            target.forwardStack.clear()
+        }
+        target.path = path
         navSeq++
         navigateRequest = Triple(path, mode, navSeq)
         pageHistory.clear()
@@ -629,6 +643,10 @@ fun AppRoot(
             ) {
                 when (currentPage) {
                     AppPage.FILES -> FilesScreen(
+                        left = leftPane,
+                        right = rightPane,
+                        activePaneIdxState = activePaneIdxState,
+                        panesInitialized = panesInitialized,
                         initialDir = defaultHome,
                         showHidden = showHidden,
                         isDarkTheme = isDarkTheme,

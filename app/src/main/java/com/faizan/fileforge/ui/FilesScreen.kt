@@ -77,6 +77,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -84,12 +86,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -124,7 +131,7 @@ import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.Locale
 
-private class DualPaneState(initialPath: String) {
+class DualPaneState(initialPath: String) {
     var path by mutableStateOf(initialPath)
     var mode by mutableStateOf(AccessMode.LOCAL)
     var items by mutableStateOf<List<FileItem>>(emptyList())
@@ -138,6 +145,10 @@ private class DualPaneState(initialPath: String) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FilesScreen(
+    left: DualPaneState,
+    right: DualPaneState,
+    activePaneIdxState: MutableIntState,
+    panesInitialized: MutableState<Boolean>,
     initialDir: String,
     showHidden: Boolean,
     isDarkTheme: Boolean,
@@ -162,9 +173,8 @@ fun FilesScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val left = remember { DualPaneState(initialDir) }
-    val right = remember { DualPaneState(initialDir) }
-    var activePaneIdx by remember { mutableIntStateOf(0) }
+    fun curActivePane(): DualPaneState = if (activePaneIdxState.intValue == 0) left else right
+    val activePaneIdx = activePaneIdxState.intValue
     val activePane = if (activePaneIdx == 0) left else right
     val otherPane = if (activePaneIdx == 0) right else left
 
@@ -214,7 +224,7 @@ fun FilesScreen(
                 val w = runCatching { File(p).canWrite() }.getOrDefault(m != AccessMode.LOCAL)
                 Triple(u, t, w)
             }
-            if (activePane === pane) {
+            if (curActivePane() === pane) {
                 onStatsChanged(
                     TopBarStats(
                         path = p,
@@ -244,7 +254,7 @@ fun FilesScreen(
                     pane.error = it.message ?: "Access denied"
                 }
             pane.loading = false
-            if (pane === activePane) emitStats(pane)
+            if (curActivePane() === pane) emitStats(pane)
         }
     }
 
@@ -259,14 +269,22 @@ fun FilesScreen(
     }
 
     LaunchedEffect(showHidden, sortBy) {
-        reload(left)
-        reload(right)
+        if (!panesInitialized.value) {
+            panesInitialized.value = true
+            reload(left)
+            reload(right)
+        } else {
+            reload(left)
+            reload(right)
+        }
     }
 
     LaunchedEffect(navigateRequest) {
         val req = navigateRequest ?: return@LaunchedEffect
-        req.second?.let { activePane.mode = it }
-        navigateTo(activePane, req.first)
+        val target = curActivePane()
+        req.second?.let { target.mode = it }
+        target.path = req.first
+        reload(target)
     }
 
     LaunchedEffect(searchToggleSeq) {
@@ -299,6 +317,7 @@ fun FilesScreen(
 
     LaunchedEffect(Unit) {
         onRegisterBackHandler {
+            val ap = curActivePane()
             when {
                 showSearch -> {
                     showSearch = false
@@ -310,21 +329,21 @@ fun FilesScreen(
                     filterQuery = ""
                     true
                 }
-                activePane.selected.isNotEmpty() -> {
-                    activePane.selected.clear()
+                ap.selected.isNotEmpty() -> {
+                    ap.selected.clear()
                     true
                 }
-                activePane.backStack.isNotEmpty() -> {
-                    val prev = activePane.backStack.removeAt(activePane.backStack.lastIndex)
-                    activePane.forwardStack.add(activePane.path)
-                    activePane.path = prev
-                    reload(activePane)
+                ap.backStack.isNotEmpty() -> {
+                    val prev = ap.backStack.removeAt(ap.backStack.lastIndex)
+                    ap.forwardStack.add(ap.path)
+                    ap.path = prev
+                    reload(ap)
                     true
                 }
-                activePane.path != initialDir && activePane.path != "/" -> {
-                    val parent = File(activePane.path).parent ?: "/"
-                    if (parent != activePane.path) {
-                        navigateTo(activePane, parent, recordHistory = false)
+                ap.path != initialDir && ap.path != "/" -> {
+                    val parent = File(ap.path).parent ?: "/"
+                    if (parent != ap.path) {
+                        navigateTo(ap, parent, recordHistory = false)
                         true
                     } else false
                 }
@@ -493,13 +512,13 @@ fun FilesScreen(
                 pane = left,
                 isActive = activePaneIdx == 0,
                 filterQuery = if (activePaneIdx == 0) filterQuery else "",
-                onActivate = { activePaneIdx = 0; emitStats(left) },
+                onActivate = { activePaneIdxState.intValue = 0; emitStats(left) },
                 onUp = {
                     val parent = File(left.path).parent ?: "/"
                     navigateTo(left, parent)
                 },
-                onItemClick = { activePaneIdx = 0; emitStats(left); openItem(left, it) },
-                onItemLongClick = { activePaneIdx = 0; emitStats(left); dialogItem = it },
+                onItemClick = { activePaneIdxState.intValue = 0; emitStats(left); openItem(left, it) },
+                onItemLongClick = { activePaneIdxState.intValue = 0; emitStats(left); dialogItem = it },
                 modifier = Modifier.weight(1f).fillMaxHeight()
             )
             // Thin 1dp center vertical divider
@@ -513,13 +532,13 @@ fun FilesScreen(
                 pane = right,
                 isActive = activePaneIdx == 1,
                 filterQuery = if (activePaneIdx == 1) filterQuery else "",
-                onActivate = { activePaneIdx = 1; emitStats(right) },
+                onActivate = { activePaneIdxState.intValue = 1; emitStats(right) },
                 onUp = {
                     val parent = File(right.path).parent ?: "/"
                     navigateTo(right, parent)
                 },
-                onItemClick = { activePaneIdx = 1; emitStats(right); openItem(right, it) },
-                onItemLongClick = { activePaneIdx = 1; emitStats(right); dialogItem = it },
+                onItemClick = { activePaneIdxState.intValue = 1; emitStats(right); openItem(right, it) },
+                onItemLongClick = { activePaneIdxState.intValue = 1; emitStats(right); dialogItem = it },
                 modifier = Modifier.weight(1f).fillMaxHeight()
             )
         }
@@ -981,9 +1000,18 @@ private fun SidePane(
         else pane.items.filter { it.name.contains(filterQuery, ignoreCase = true) }
     }
 
-    // Both panels render at full 100% crisp brightness (no offscreen alpha layer = zero lag!).
-    // Active pane is indicated cleanly by a subtle 2dp top accent bar.
-    Column(modifier = modifier) {
+    val latestIsActive by rememberUpdatedState(isActive)
+    val latestOnActivate by rememberUpdatedState(onActivate)
+    // Zero-overhead passive touch listener: marks the touched panel as active immediately
+    // WITHOUT intercepting clicks or adding any scroll delay!
+    Column(
+        modifier = modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (!latestIsActive) latestOnActivate()
+            }
+        }
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
