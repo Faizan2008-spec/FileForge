@@ -4,6 +4,7 @@ import android.os.Environment
 import android.os.StatFs
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -96,12 +97,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.faizan.fileforge.R
 import com.faizan.fileforge.core.BookmarkStore
 import com.faizan.fileforge.core.PrivilegedManager
 import com.faizan.fileforge.model.AccessMode
@@ -311,6 +315,7 @@ fun AppRoot(
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = drawerBg,
+                drawerContentColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.width(305.dp)
             ) {
                 Column(
@@ -330,11 +335,13 @@ fun AppRoot(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                Icons.Filled.Android,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(44.dp)
+                            Image(
+                                painter = painterResource(R.drawable.app_logo),
+                                contentDescription = "Candy Crush Saga logo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
@@ -347,9 +354,11 @@ fun AppRoot(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    "Mode: ${topStats.mode.label}${if (shizukuReady) " • Shizuku OK" else ""}",
+                                    "•Created by Strange",
                                     color = Color(0xFFB3D1F2),
-                                    fontSize = 11.sp
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Box(
