@@ -670,21 +670,24 @@ private fun AppDetailsModal(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
+                .background(Color.Black.copy(alpha = 0.5f))
                 .clickable(onClick = onDismiss),
             contentAlignment = Alignment.BottomCenter
         ) {
             Surface(
                 color = DarkBg,
-                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.92f)
+                    .fillMaxHeight(0.88f)
                     .clickable(enabled = false) {}
             ) {
                 Column(Modifier.fillMaxSize()) {
@@ -692,19 +695,19 @@ private fun AppDetailsModal(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+                            .padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("App details", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
+                        Text("App details", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF3A3D42))
                                 .clickable(onClick = onDismiss),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Outlined.Close, "Close", tint = Color.White, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Outlined.Close, "Close", tint = Color.White, modifier = Modifier.size(18.dp))
                         }
                     }
 
@@ -712,22 +715,22 @@ private fun AppDetailsModal(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        AppIconView(pkg = app.packageName, sizeDp = 58, cornerDp = 14)
-                        Spacer(Modifier.width(14.dp))
+                        AppIconView(pkg = app.packageName, sizeDp = 50, cornerDp = 12)
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(app.label, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(app.label, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 "${app.versionName.ifEmpty { "-" }} · ${app.packageName}",
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 color = Color(0xFF9AA0A6),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.height(3.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Spacer(Modifier.height(2.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 StatusPill(
                                     text = if (app.isSystem) "System App" else "User App",
                                     bg = Color(0xFF1E3A5F),
@@ -751,8 +754,8 @@ private fun AppDetailsModal(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         ActionTile(
                             icon = Icons.Outlined.PlayArrow,
@@ -841,8 +844,8 @@ private fun AppDetailsModal(
                                 Modifier
                                     .fillMaxSize()
                                     .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(11.dp)
                             ) {
                                 DetailRow("Package name", app.packageName) { copy(app.packageName, "package name") }
                                 DetailRow("Version code", app.versionCode.toString()) { copy(app.versionCode.toString(), "version code") }
@@ -943,25 +946,25 @@ private fun AppDetailsModal(
                             .fillMaxWidth()
                             .background(DarkBar)
                             .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Button(
                             onClick = onExtract,
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF60B2F5), contentColor = Color(0xFF0A1929)),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f).height(50.dp)
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(46.dp)
                         ) {
-                            Icon(Icons.Outlined.Download, null, Modifier.size(20.dp))
+                            Icon(Icons.Outlined.Download, null, Modifier.size(19.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(if (app.isSplit) "Extract Split APKs" else "Extract APK", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (app.isSplit) "Extract Split APKs" else "Extract APK", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Box {
                             Box(
                                 modifier = Modifier
-                                    .size(50.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(Color(0xFF33363B))
                                     .clickable { showMoreMenu = true },
                                 contentAlignment = Alignment.Center
@@ -1020,15 +1023,15 @@ private fun ActionTile(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
+            .padding(vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Icon(icon, label, tint = fg, modifier = Modifier.size(22.dp))
-        Text(label, fontSize = 12.sp, color = fg, maxLines = 1)
+        Icon(icon, label, tint = fg, modifier = Modifier.size(20.dp))
+        Text(label, fontSize = 11.5.sp, color = fg, maxLines = 1)
     }
 }
 
@@ -1045,10 +1048,10 @@ private fun DetailRow(
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         verticalAlignment = Alignment.Top
     ) {
-        Text(label, fontSize = 14.sp, color = Color.White, modifier = Modifier.width(142.dp))
+        Text(label, fontSize = 13.sp, color = Color.White, modifier = Modifier.width(126.dp))
         Text(
             value,
-            fontSize = 13.5.sp,
+            fontSize = 12.5.sp,
             color = valueColor,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

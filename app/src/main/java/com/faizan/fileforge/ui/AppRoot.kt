@@ -124,6 +124,7 @@ import java.util.Locale
 enum class AppPage(val title: String) {
     FILES("Files"),
     EDITOR("Text Editor"),
+    HEX("Hex Editor"),
     APK("APK Inspector & Signer"),
     ARCHIVE("Archive Manager"),
     NETWORK("Network Storage"),
@@ -202,6 +203,7 @@ fun AppRoot(
 
     // Cross-screen targets
     var editorTarget by remember { mutableStateOf<Pair<String, AccessMode>?>(null) }
+    var hexTarget by remember { mutableStateOf<String?>(null) }
     var archiveTarget by remember { mutableStateOf<String?>(null) }
     var apkTarget by remember { mutableStateOf<String?>(null) }
     var terminalCwd by remember { mutableStateOf(defaultHome) }
@@ -643,6 +645,16 @@ fun AppRoot(
                             editorTarget = path to mode
                             openPage(AppPage.EDITOR)
                         },
+                        onOpenHex = { path ->
+                            hexTarget = path
+                            openPage(AppPage.HEX)
+                        },
+                        onAddBookmark = { path ->
+                            val lbl = path.substringAfterLast('/').ifEmpty { "/" }
+                            bookmarkStore.add(Bookmark(lbl, path))
+                            bookmarks = bookmarkStore.load()
+                            toast("Bookmarked $lbl")
+                        },
                         onOpenArchive = { path ->
                             archiveTarget = path
                             openPage(AppPage.ARCHIVE)
@@ -662,6 +674,11 @@ fun AppRoot(
                     AppPage.EDITOR -> EditorScreen(
                         target = editorTarget,
                         onPickNew = { currentPage = AppPage.FILES },
+                        onToast = ::toast
+                    )
+
+                    AppPage.HEX -> HexEditorScreen(
+                        filePath = hexTarget,
                         onToast = ::toast
                     )
 

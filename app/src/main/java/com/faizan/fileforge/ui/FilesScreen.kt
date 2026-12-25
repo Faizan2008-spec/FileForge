@@ -1,7 +1,11 @@
 package com.faizan.fileforge.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.StatFs
+import android.webkit.MimeTypeMap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,22 +36,32 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SendToMobile
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -83,6 +97,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import com.faizan.fileforge.core.ArchiveEngine
 import com.faizan.fileforge.core.IconCache
@@ -105,6 +120,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
+import java.util.Locale
 
 private class DualPaneState(initialPath: String) {
     var path by mutableStateOf(initialPath)
@@ -133,6 +151,8 @@ fun FilesScreen(
     onStatsChanged: (TopBarStats) -> Unit,
     onRegisterBackHandler: ((() -> Boolean) -> Unit),
     onOpenInEditor: (String, AccessMode) -> Unit,
+    onOpenHex: (String) -> Unit,
+    onAddBookmark: (String) -> Unit,
     onOpenArchive: (String) -> Unit,
     onOpenApk: (String) -> Unit,
     onOpenTerminal: (String) -> Unit,
@@ -162,6 +182,8 @@ fun FilesScreen(
     var showNewFile by remember { mutableStateOf(false) }
     var showSwapMenu by remember { mutableStateOf(false) }
     var dialogItem by remember { mutableStateOf<FileItem?>(null) }
+    var propertyItem by remember { mutableStateOf<FileItem?>(null) }
+    var toolItem by remember { mutableStateOf<FileItem?>(null) }
     var showRename by remember { mutableStateOf<FileItem?>(null) }
     var showChmod by remember { mutableStateOf<FileItem?>(null) }
     var showDeleteConfirm by remember { mutableStateOf<List<String>?>(null) }
@@ -719,62 +741,226 @@ fun FilesScreen(
     }
 
     dialogItem?.let { item ->
-        AlertDialog(
-            onDismissRequest = { dialogItem = null },
-            title = { Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(item.path, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                    Text(
-                        "${if (item.isDirectory) "Folder" else Formatters.size(item.size)}  •  ${item.permissions.ifEmpty { "-" }}  •  ${Formatters.date(item.lastModified)}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        OutlinedButton(onClick = {
-                            if (activePane.selected.contains(item.path)) activePane.selected.remove(item.path)
-                            else activePane.selected.add(item.path)
-                            dialogItem = null
-                        }) { Text("Select") }
-                        OutlinedButton(onClick = { showRename = item; dialogItem = null }) {
-                            Icon(Icons.Outlined.DriveFileRenameOutline, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp)); Text("Rename")
-                        }
-                        OutlinedButton(onClick = { showChmod = item; dialogItem = null }) {
-                            Icon(Icons.Outlined.Shield, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp)); Text("chmod")
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        if (!item.isDirectory) {
-                            OutlinedButton(onClick = { onOpenInEditor(item.path, activePane.mode); dialogItem = null }) {
-                                Text("Edit text")
-                            }
-                        }
-                        if (item.isApk && activePane.mode == AccessMode.LOCAL) {
-                            OutlinedButton(onClick = { onOpenApk(item.path); dialogItem = null }) { Text("Inspect APK") }
-                        }
-                        if (item.isArchive && activePane.mode == AccessMode.LOCAL) {
-                            OutlinedButton(onClick = { onOpenArchive(item.path); dialogItem = null }) { Text("Browse Zip") }
-                        }
-                        if (activePane.mode == AccessMode.LOCAL) {
-                            OutlinedButton(onClick = { showZipDialog = listOf(item.path); dialogItem = null }) { Text("Compress") }
-                        }
-                        OutlinedButton(onClick = {
+        val fileUri = remember(item.path) {
+            runCatching {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(item.path))
+            }.getOrNull()
+        }
+        val mimeType = remember(item.extension) {
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(item.extension) ?: "*/*"
+        }
+
+        Dialog(onDismissRequest = { dialogItem = null }) {
+            Surface(
+                color = if (isDarkTheme) DarkBar else LightBar,
+                shape = RoundedCornerShape(18.dp),
+                tonalElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(vertical = 12.dp, horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ContextGridRow(
+                        leftIcon = Icons.Outlined.ContentCopy, leftLabel = "Copy->",
+                        onLeft = {
                             val dst = "${otherPane.path.trimEnd('/')}/${item.name}"
+                            dialogItem = null
                             scope.launch {
                                 StorageBackend.copy(item.path, dst, activePane.mode)
-                                    .onSuccess { onToast("Copied → other pane"); reload(otherPane) }
+                                    .onSuccess { onToast("Copied → ${otherPane.path}"); reload(otherPane) }
                                     .onFailure { onToast(it.message ?: "Copy failed") }
                             }
+                        },
+                        rightIcon = Icons.Outlined.ContentCut, rightLabel = "Move->",
+                        onRight = {
+                            val dst = "${otherPane.path.trimEnd('/')}/${item.name}"
                             dialogItem = null
-                        }) { Text("Copy → Pane") }
-                        OutlinedButton(onClick = { showDeleteConfirm = listOf(item.path); dialogItem = null }) {
-                            Text("Delete", color = AccentRose)
+                            scope.launch {
+                                StorageBackend.rename(item.path, dst, activePane.mode)
+                                    .onSuccess { onToast("Moved → ${otherPane.path}"); reload(activePane); reload(otherPane) }
+                                    .onFailure { onToast(it.message ?: "Move failed") }
+                            }
+                        }
+                    )
+                    ContextGridRow(
+                        leftIcon = Icons.Outlined.Edit, leftLabel = "Rename",
+                        onLeft = { showRename = item; dialogItem = null },
+                        rightIcon = Icons.Outlined.Delete, rightLabel = "Delete", rightTint = AccentRose,
+                        onRight = { showDeleteConfirm = listOf(item.path); dialogItem = null }
+                    )
+                    ContextGridRow(
+                        leftIcon = Icons.Outlined.FolderZip, leftLabel = "Compress",
+                        onLeft = { showZipDialog = listOf(item.path); dialogItem = null },
+                        rightIcon = Icons.Outlined.Info, rightLabel = "Property",
+                        onRight = { propertyItem = item; dialogItem = null }
+                    )
+                    ContextGridRow(
+                        leftIcon = Icons.Outlined.SendToMobile, leftLabel = "Send to device",
+                        onLeft = {
+                            dialogItem = null
+                            if (!item.isDirectory && fileUri != null) {
+                                runCatching {
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = mimeType
+                                        putExtra(Intent.EXTRA_STREAM, fileUri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Send to device"))
+                                }.onFailure { onToast("Unable to send file") }
+                            } else onToast("Select a local file to send")
+                        },
+                        rightIcon = Icons.Outlined.Share, rightLabel = "Share",
+                        onRight = {
+                            dialogItem = null
+                            if (!item.isDirectory && fileUri != null) {
+                                runCatching {
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = mimeType
+                                        putExtra(Intent.EXTRA_STREAM, fileUri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(share, "Share ${item.name}"))
+                                }.onFailure { onToast("Unable to share file") }
+                            } else onToast("Select a local file to share")
+                        }
+                    )
+                    ContextGridRow(
+                        leftIcon = Icons.Outlined.OpenInNew, leftLabel = "Open with...",
+                        onLeft = {
+                            dialogItem = null
+                            if (!item.isDirectory && fileUri != null) {
+                                runCatching {
+                                    val view = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(fileUri, mimeType)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(view, "Open with"))
+                                }.onFailure { onToast("No app can open this file") }
+                            } else onToast("Pick a local file")
+                        },
+                        rightIcon = Icons.Outlined.DataObject, rightLabel = "Hex editor",
+                        onRight = {
+                            dialogItem = null
+                            if (!item.isDirectory) onOpenHex(item.path)
+                            else onToast("Hex editor requires a file")
+                        }
+                    )
+                    ContextGridRow(
+                        leftIcon = Icons.Outlined.Build, leftLabel = "tool",
+                        onLeft = { toolItem = item; dialogItem = null },
+                        rightIcon = Icons.Outlined.Description, rightLabel = "Edit the text",
+                        onRight = {
+                            dialogItem = null
+                            if (!item.isDirectory) onOpenInEditor(item.path, activePane.mode)
+                            else onToast("Select a file to edit")
+                        }
+                    )
+                    ContextGridRow(
+                        leftIcon = Icons.Outlined.BookmarkAdd, leftLabel = "Add to bookmarks",
+                        onLeft = {
+                            dialogItem = null
+                            onAddBookmark(if (item.isDirectory) item.path else (File(item.path).parent ?: activePane.path))
+                        },
+                        rightIcon = Icons.Outlined.Unarchive, rightLabel = "Unzip to...",
+                        onRight = {
+                            dialogItem = null
+                            if (!item.isDirectory && item.isArchive && activePane.mode == AccessMode.LOCAL) {
+                                onOpenArchive(item.path)
+                            } else {
+                                onToast("Select a ZIP/TAR/7z/APK archive to unzip")
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    toolItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { toolItem = null },
+            title = { Text("Tools — ${item.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        if (activePane.selected.contains(item.path)) activePane.selected.remove(item.path)
+                        else activePane.selected.add(item.path)
+                        toolItem = null
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Toggle Multi-Select") }
+                    OutlinedButton(onClick = { showChmod = item; toolItem = null }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Outlined.Shield, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp)); Text("Change Permissions (chmod)")
+                    }
+                    if (item.isApk && activePane.mode == AccessMode.LOCAL) {
+                        OutlinedButton(onClick = { onOpenApk(item.path); toolItem = null }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Outlined.Android, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp)); Text("Inspect / Sign APK")
+                        }
+                    }
+                    OutlinedButton(onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("path", item.path))
+                        onToast("Copied path")
+                        toolItem = null
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Copy Full Path") }
+                    OutlinedButton(onClick = { propertyItem = item; toolItem = null }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Checksums (MD5 / SHA-1 / SHA-256)")
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { toolItem = null }) { Text("Close") } }
+        )
+    }
+
+    propertyItem?.let { item ->
+        val hashes by produceState<Triple<String, String, String>?>(initialValue = null, key1 = item.path) {
+            if (!item.isDirectory && activePane.mode == AccessMode.LOCAL) {
+                value = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val md5 = MessageDigest.getInstance("MD5")
+                        val sha1 = MessageDigest.getInstance("SHA-1")
+                        val sha256 = MessageDigest.getInstance("SHA-256")
+                        FileInputStream(item.path).use { fis ->
+                            val buf = ByteArray(16 * 1024)
+                            while (true) {
+                                val r = fis.read(buf)
+                                if (r <= 0) break
+                                md5.update(buf, 0, r); sha1.update(buf, 0, r); sha256.update(buf, 0, r)
+                            }
+                        }
+                        fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+                        Triple(hex(md5.digest()), hex(sha1.digest()), hex(sha256.digest()))
+                    }.getOrNull()
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { propertyItem = null },
+            title = { Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Path: ${item.path}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    Text("Type: ${if (item.isDirectory) "Directory" else item.extension.uppercase(Locale.ROOT).ifEmpty { "File" }}", style = MaterialTheme.typography.bodySmall)
+                    Text("Size: ${if (item.isDirectory) "-" else "${Formatters.size(item.size)} (${item.size} bytes)"}", style = MaterialTheme.typography.bodySmall)
+                    Text("Permissions: ${item.permissions.ifEmpty { "-" }}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    Text("Modified: ${Formatters.date(item.lastModified)}", style = MaterialTheme.typography.bodySmall)
+                    if (!item.isDirectory && activePane.mode == AccessMode.LOCAL) {
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        val h = hashes
+                        if (h == null) Text("Computing MD5 / SHA-1 / SHA-256…", style = MaterialTheme.typography.bodySmall)
+                        else {
+                            Text("MD5: ${h.first}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                            Text("SHA-1: ${h.second}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                            Text("SHA-256: ${h.third}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { dialogItem = null }) { Text("Close") } }
+            confirmButton = {
+                TextButton(onClick = {
+                    showChmod = item
+                    propertyItem = null
+                }) { Text("chmod") }
+            },
+            dismissButton = { TextButton(onClick = { propertyItem = null }) { Text("Close") } }
         )
     }
 }
@@ -940,6 +1126,42 @@ private val AUDIO_EXTS = setOf("mp3", "wav", "ogg", "flac", "m4a", "aac", "opus"
 private val DB_EXTS = setOf("db", "sqlite", "sqlite3")
 private val SCRIPT_EXTS = setOf("sh", "bash", "zsh", "bat", "ps1", "py")
 private val CODE_EXTS = setOf("kt", "kts", "java", "xml", "json", "smali", "c", "h", "cpp", "hpp", "js", "ts", "html", "css", "rs", "go", "yaml", "yml", "gradle", "aidl", "sql")
+
+@Composable
+private fun ContextGridRow(
+    leftIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    leftLabel: String,
+    onLeft: () -> Unit,
+    rightIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    rightLabel: String,
+    rightTint: Color? = null,
+    onRight: () -> Unit
+) {
+    Row(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClick = onLeft)
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(leftIcon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
+            Spacer(Modifier.width(12.dp))
+            Text(leftLabel, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClick = onRight)
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(rightIcon, null, tint = rightTint ?: MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
+            Spacer(Modifier.width(12.dp))
+            Text(rightLabel, fontSize = 14.sp, color = rightTint ?: MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
 
 @Composable
 private fun SimpleInputDialog(
