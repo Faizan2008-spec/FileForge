@@ -72,6 +72,7 @@ private val TERM_FG = Color(0xFFE2E8F0)
 @Composable
 fun TerminalScreen(
     initialCwd: String,
+    autoRunCommand: Triple<String, AccessMode, Int>? = null,
     onToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -138,10 +139,13 @@ fun TerminalScreen(
                     when (mode) {
                         AccessMode.LOCAL -> {
                             val dir = File(cwd).takeIf { it.isDirectory } ?: File("/")
+                            val binDir = File(context.filesDir, "usr/bin").apply { mkdirs() }.absolutePath
                             val pb = ProcessBuilder("sh", "-c", trimmed)
                                 .directory(dir)
                                 .redirectErrorStream(true)
                             pb.environment().apply {
+                                val oldPath = get("PATH") ?: "/system/bin:/system/xbin"
+                                put("PATH", "$binDir:$oldPath")
                                 put("TERM", "xterm-256color")
                                 put("COLORTERM", "truecolor")
                                 put("CLICOLOR", "1")
@@ -155,7 +159,8 @@ fun TerminalScreen(
                         }
                         AccessMode.ROOT -> {
                             val qCwd = "'" + cwd.replace("'", "'\\''") + "'"
-                            val env = "TERM=xterm-256color COLORTERM=truecolor CLICOLOR_FORCE=1 FORCE_COLOR=1"
+                            val binDir = File(context.filesDir, "usr/bin").apply { mkdirs() }.absolutePath
+                            val env = "PATH=\"$binDir:\$PATH\" TERM=xterm-256color COLORTERM=truecolor CLICOLOR_FORCE=1 FORCE_COLOR=1"
                             val res = Shell.cmd("cd $qCwd 2>/dev/null; $env sh -c '${trimmed.replace("'", "'\\''")}'").exec()
                             val out = (res.out + res.err).joinToString("\n")
                             if (res.isSuccess) out else "$out\n[exit ${res.code}]"
@@ -179,6 +184,17 @@ fun TerminalScreen(
             lines.addAll(parsedLines)
             while (lines.size > 1500) lines.removeAt(0)
             running = false
+        }
+    }
+
+    var lastAutoSeq by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(autoRunCommand) {
+        val req = autoRunCommand ?: return@LaunchedEffect
+        if (req.third != lastAutoSeq) {
+            lastAutoSeq = req.third
+            mode = req.second
+            cwd = initialCwd
+            runCmd(req.first)
         }
     }
 

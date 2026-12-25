@@ -271,14 +271,16 @@ object StorageBackend {
             }
         }
 
-    suspend fun readText(path: String, mode: AccessMode, maxBytes: Int = 1_500_000): Result<String> =
+    suspend fun readText(path: String, mode: AccessMode, maxBytes: Int = 8_000_000): Result<Pair<String, Boolean>> =
         withContext(Dispatchers.IO) {
             runCatching {
                 when (mode) {
                     AccessMode.LOCAL -> {
                         val f = File(path)
-                        f.inputStream().use { ins ->
-                            val cap = maxBytes.coerceIn(1024, 2_000_000)
+                        if (!f.exists()) throw IllegalStateException("File not found: $path")
+                        val isTrunc = f.length() > maxBytes
+                        val text = f.inputStream().use { ins ->
+                            val cap = minOf(f.length(), maxBytes.toLong()).toInt().coerceAtLeast(0)
                             val buf = ByteArray(cap)
                             var total = 0
                             while (total < cap) {
@@ -288,18 +290,64 @@ object StorageBackend {
                             }
                             String(buf, 0, total, Charsets.UTF_8)
                         }
+                        text to isTrunc
                     }
                     AccessMode.ROOT -> {
-                        val res = Shell.cmd("head -c $maxBytes ${q(path)}").exec()
-                        if (!res.isSuccess) throw IllegalStateException(res.err.joinToString("\n"))
-                        res.out.joinToString("\n")
+                        if (!PrivilegedManager.checkRoot()) throw IllegalStateException("Root access not available")
+                        val tmp = File.createTempFile("ff_read_", ".tmp")
+                        try {
+                            val cp = Shell.cmd("cp -f ${q(path)} ${q(tmp.absolutePath)} && chmod 644 ${q(tmp.absolutePath)}").exec()
+                            if (!cp.isSuccess || !tmp.exists()) {
+                                throw IllegalStateException(cp.err.joinToString(" ").ifEmpty { "Root read failed" })
+                            }
+                            val isTrunc = tmp.length() > maxBytes
+                            val text = tmp.inputStream().use { ins ->
+                                val cap = minOf(tmp.length(), maxBytes.toLong()).toInt().coerceAtLeast(0)
+                                val buf = ByteArray(cap)
+                                var total = 0
+                                while (total < cap) {
+                                    val r = ins.read(buf, total, cap - total)
+                                    if (r <= 0) break
+                                    total += r
+                                }
+                                String(buf, 0, total, Charsets.UTF_8)
+                            }
+                            text to isTrunc
+                        } finally {
+                            tmp.delete()
+                        }
                     }
                     AccessMode.SHIZUKU -> {
                         val svc = PrivilegedManager.shizukuService
                             ?: throw IllegalStateException("Shizuku service not connected")
-                        val out = svc.readTextFile(path, maxBytes)
+                        val out = svc.readTextFile(path, minOf(maxBytes, 2_000_000))
                         if (out.startsWith("ERR:")) throw IllegalStateException(out.removePrefix("ERR:"))
-                        out
+                        out to (out.toByteArray(Charsets.UTF_8).size >= minOf(maxBytes, 2_000_000))
+                    }
+                }
+            }
+        }
+
+    suspend fun checkScriptSyntax(path: String, mode: AccessMode): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                when (mode) {
+                    AccessMode.ROOT -> {
+                        val res = Shell.cmd("sh -n ${q(path)}").exec()
+                        val msg = (res.out + res.err).joinToString("\n").trim()
+                        if (res.isSuccess) "Syntax OK" else msg.ifEmpty { "Syntax error (exit ${res.code})" }
+                    }
+                    AccessMode.SHIZUKU -> {
+                        val svc = PrivilegedManager.shizukuService
+                            ?: throw IllegalStateException("Shizuku service not connected")
+                        val out = svc.execCommand("sh -n ${q(path)}", File(path).parent ?: "/")
+                        if (out.isBlank()) "Syntax OK" else out.trim()
+                    }
+                    AccessMode.LOCAL -> {
+                        val p = ProcessBuilder("sh", "-n", path).redirectErrorStream(true).start()
+                        val msg = p.inputStream.bufferedReader().readText().trim()
+                        val code = p.waitFor()
+                        if (code == 0) "Syntax OK" else msg.ifEmpty { "Syntax error (exit $code)" }
                     }
                 }
             }

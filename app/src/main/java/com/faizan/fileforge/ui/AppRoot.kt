@@ -213,6 +213,8 @@ fun AppRoot(
     var archiveTarget by remember { mutableStateOf<String?>(null) }
     var apkTarget by remember { mutableStateOf<String?>(null) }
     var terminalCwd by remember { mutableStateOf(defaultHome) }
+    var terminalAutoRun by remember { mutableStateOf<Triple<String, AccessMode, Int>?>(null) }
+    var termRunSeq by remember { mutableIntStateOf(0) }
     var activeLocalDir by remember { mutableStateOf(defaultHome) }
     var navigateRequest by remember { mutableStateOf<Triple<String, AccessMode?, Int>?>(null) }
     var navSeq by remember { mutableIntStateOf(0) }
@@ -685,6 +687,14 @@ fun AppRoot(
                             terminalCwd = dir
                             openPage(AppPage.TERMINAL)
                         },
+                        onRunScript = { scriptPath, runMode ->
+                            val parent = File(scriptPath).parent ?: "/"
+                            val qPath = "'" + scriptPath.replace("'", "'\\''") + "'"
+                            terminalCwd = parent
+                            termRunSeq++
+                            terminalAutoRun = Triple("sh $qPath", runMode, termRunSeq)
+                            openPage(AppPage.TERMINAL)
+                        },
                         onActiveDirChanged = { activeLocalDir = it },
                         onToast = ::toast
                     )
@@ -692,6 +702,14 @@ fun AppRoot(
                     AppPage.EDITOR -> EditorScreen(
                         target = editorTarget,
                         onPickNew = { currentPage = AppPage.FILES },
+                        onRunScript = { scriptPath, runMode ->
+                            val parent = File(scriptPath).parent ?: "/"
+                            val qPath = "'" + scriptPath.replace("'", "'\\''") + "'"
+                            terminalCwd = parent
+                            termRunSeq++
+                            terminalAutoRun = Triple("sh $qPath", runMode, termRunSeq)
+                            openPage(AppPage.TERMINAL)
+                        },
                         onToast = ::toast
                     )
 
@@ -724,6 +742,7 @@ fun AppRoot(
 
                     AppPage.TERMINAL -> TerminalScreen(
                         initialCwd = terminalCwd,
+                        autoRunCommand = terminalAutoRun,
                         onToast = ::toast
                     )
 

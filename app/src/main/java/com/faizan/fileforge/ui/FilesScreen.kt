@@ -65,6 +65,9 @@ import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -167,6 +170,7 @@ fun FilesScreen(
     onOpenArchive: (String) -> Unit,
     onOpenApk: (String) -> Unit,
     onOpenTerminal: (String) -> Unit,
+    onRunScript: (String, AccessMode) -> Unit,
     onActiveDirChanged: (String) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -192,6 +196,8 @@ fun FilesScreen(
     var showNewFile by remember { mutableStateOf(false) }
     var showSwapMenu by remember { mutableStateOf(false) }
     var dialogItem by remember { mutableStateOf<FileItem?>(null) }
+    var scriptItem by remember { mutableStateOf<Pair<FileItem, AccessMode>?>(null) }
+    var syntaxResultDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var propertyItem by remember { mutableStateOf<FileItem?>(null) }
     var toolItem by remember { mutableStateOf<FileItem?>(null) }
     var showRename by remember { mutableStateOf<FileItem?>(null) }
@@ -360,6 +366,7 @@ fun FilesScreen(
         }
         when {
             item.isDirectory -> navigateTo(pane, item.path)
+            item.extension in setOf("sh", "bash", "zsh") -> scriptItem = item to pane.mode
             item.isApk && pane.mode == AccessMode.LOCAL -> onOpenApk(item.path)
             item.isArchive && pane.mode == AccessMode.LOCAL -> onOpenArchive(item.path)
             item.isLikelyText -> onOpenInEditor(item.path, pane.mode)
@@ -905,6 +912,157 @@ fun FilesScreen(
                 }
             }
         }
+    }
+
+    scriptItem?.let { (item, paneMode) ->
+        val prefs = remember { context.getSharedPreferences("fileforge_script_prefs", Context.MODE_PRIVATE) }
+        var runAsRoot by remember { mutableStateOf(prefs.getBoolean("run_root", paneMode == AccessMode.ROOT)) }
+        var checkBeforeRun by remember { mutableStateOf(prefs.getBoolean("check_syntax", false)) }
+        var showSettingsMenu by remember { mutableStateOf(false) }
+
+        val binDir = remember { File(context.filesDir, "usr/bin").absolutePath }
+
+        Dialog(onDismissRequest = { scriptItem = null }) {
+            Surface(
+                color = if (isDarkTheme) DarkBar else LightBar,
+                shape = RoundedCornerShape(18.dp),
+                tonalElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(horizontal = 22.dp, vertical = 20.dp)) {
+                    Text(item.name, fontSize = 20.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Please select the action you want to take",
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Note:\nAfter placing the executable file in this directory, you can directly type the file name in the terminal to execute it:\n$binDir",
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box {
+                            TextButton(onClick = { showSettingsMenu = true }) {
+                                Text("Setting", color = TopBarBlue, fontWeight = FontWeight.SemiBold)
+                            }
+                            DropdownMenu(
+                                expanded = showSettingsMenu,
+                                onDismissRequest = { showSettingsMenu = false },
+                                containerColor = if (isDarkTheme) Color(0xFF232529) else LightBar,
+                                modifier = Modifier.width(280.dp)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("chmod 777 ...", fontSize = 14.5.sp) },
+                                    onClick = {
+                                        showSettingsMenu = false
+                                        val chmodMode = if (runAsRoot) AccessMode.ROOT else paneMode
+                                        scope.launch {
+                                            StorageBackend.chmod(item.path, "777", chmodMode)
+                                                .onSuccess { onToast("chmod 777 ${item.name} OK"); reload(activePane) }
+                                                .onFailure { onToast(it.message ?: "chmod 777 failed") }
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("EXECUTE WITH ROOT PRIVILEGES", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                            Checkbox(
+                                                checked = runAsRoot,
+                                                onCheckedChange = {
+                                                    runAsRoot = it
+                                                    prefs.edit().putBoolean("run_root", it).apply()
+                                                }
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        runAsRoot = !runAsRoot
+                                        prefs.edit().putBoolean("run_root", runAsRoot).apply()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("Check syntax before running", fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                                            Checkbox(
+                                                checked = checkBeforeRun,
+                                                onCheckedChange = {
+                                                    checkBeforeRun = it
+                                                    prefs.edit().putBoolean("check_syntax", it).apply()
+                                                }
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        checkBeforeRun = !checkBeforeRun
+                                        prefs.edit().putBoolean("check_syntax", checkBeforeRun).apply()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Check syntax now", fontSize = 14.5.sp) },
+                                    onClick = {
+                                        showSettingsMenu = false
+                                        val checkMode = if (runAsRoot) AccessMode.ROOT else paneMode
+                                        scope.launch {
+                                            StorageBackend.checkScriptSyntax(item.path, checkMode)
+                                                .onSuccess { syntaxResultDialog = item.name to it }
+                                                .onFailure { syntaxResultDialog = item.name to (it.message ?: "Check failed") }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = {
+                            scriptItem = null
+                            onOpenInEditor(item.path, paneMode)
+                        }) {
+                            Text("Edit", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = {
+                            val execMode = if (runAsRoot) AccessMode.ROOT else paneMode
+                            if (checkBeforeRun) {
+                                scope.launch {
+                                    StorageBackend.checkScriptSyntax(item.path, execMode)
+                                        .onSuccess { msg ->
+                                            if (msg == "Syntax OK") {
+                                                scriptItem = null
+                                                onRunScript(item.path, execMode)
+                                            } else {
+                                                syntaxResultDialog = item.name to msg
+                                            }
+                                        }
+                                        .onFailure { syntaxResultDialog = item.name to (it.message ?: "Syntax check failed") }
+                                }
+                            } else {
+                                scriptItem = null
+                                onRunScript(item.path, execMode)
+                            }
+                        }) {
+                            Text("Execute", color = TopBarBlue, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    syntaxResultDialog?.let { (fileName, resultMsg) ->
+        AlertDialog(
+            onDismissRequest = { syntaxResultDialog = null },
+            title = { Text("Syntax Check — $fileName") },
+            text = { Text(resultMsg, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) },
+            confirmButton = { TextButton(onClick = { syntaxResultDialog = null }) { Text("OK") } }
+        )
     }
 
     toolItem?.let { item ->
