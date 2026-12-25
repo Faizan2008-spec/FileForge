@@ -43,15 +43,24 @@ class BookmarkStore(context: Context) {
         save(load().filterNot { it.path == path })
     }
 
+    fun isDarkTheme(): Boolean = prefs.getBoolean("dark_theme", true)
+    fun setDarkTheme(dark: Boolean) = prefs.edit().putBoolean("dark_theme", dark).apply()
+
+    fun showHidden(): Boolean = prefs.getBoolean("show_hidden", false)
+    fun setShowHidden(show: Boolean) = prefs.edit().putBoolean("show_hidden", show).apply()
+
+    fun launchHome(): String =
+        prefs.getString("launch_home", null) ?: Environment.getExternalStorageDirectory().absolutePath
+
+    fun setLaunchHome(path: String) = prefs.edit().putString("launch_home", path).apply()
+
     private fun defaultBookmarks(): List<Bookmark> {
         val ext = Environment.getExternalStorageDirectory().absolutePath
         return listOf(
-            Bookmark("Internal", ext),
             Bookmark("Download", "$ext/Download"),
             Bookmark("Documents", "$ext/Documents"),
             Bookmark("DCIM", "$ext/DCIM"),
             Bookmark("Android/data", "$ext/Android/data"),
-            Bookmark("Root /", "/"),
             Bookmark("/data", "/data")
         )
     }

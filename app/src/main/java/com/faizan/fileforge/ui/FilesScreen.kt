@@ -1,9 +1,9 @@
 package com.faizan.fileforge.ui
 
 import android.content.Intent
+import android.os.StatFs
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,44 +11,36 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Android
-import androidx.compose.material.icons.outlined.ArrowUpward
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.InsertDriveFile
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -60,9 +52,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,7 +62,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -79,39 +72,53 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.faizan.fileforge.core.ArchiveEngine
-import com.faizan.fileforge.core.BookmarkStore
-import com.faizan.fileforge.core.PrivilegedManager
 import com.faizan.fileforge.core.StorageBackend
 import com.faizan.fileforge.model.AccessMode
-import com.faizan.fileforge.model.Bookmark
 import com.faizan.fileforge.model.FileItem
 import com.faizan.fileforge.model.Formatters
 import com.faizan.fileforge.model.SortBy
-import com.faizan.fileforge.ui.theme.AccentAmber
-import com.faizan.fileforge.ui.theme.AccentCyan
 import com.faizan.fileforge.ui.theme.AccentEmerald
 import com.faizan.fileforge.ui.theme.AccentIndigo
 import com.faizan.fileforge.ui.theme.AccentRose
-import com.faizan.fileforge.ui.theme.SlateBorder
-import com.faizan.fileforge.ui.theme.SlateCard
+import com.faizan.fileforge.ui.theme.DarkBar
+import com.faizan.fileforge.ui.theme.DarkDivider
+import com.faizan.fileforge.ui.theme.FolderBlue
+import com.faizan.fileforge.ui.theme.LightBar
+import com.faizan.fileforge.ui.theme.LightDivider
+import com.faizan.fileforge.ui.theme.TopBarBlue
 import kotlinx.coroutines.launch
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-private class PaneState(initialPath: String) {
+private val shortDateFmt = SimpleDateFormat("yy-MM-dd HH:mm", Locale.US)
+
+private class DualPaneState(initialPath: String) {
     var path by mutableStateOf(initialPath)
     var mode by mutableStateOf(AccessMode.LOCAL)
     var items by mutableStateOf<List<FileItem>>(emptyList())
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     val selected = mutableStateListOf<String>()
+    val backStack = mutableStateListOf<String>()
+    val forwardStack = mutableStateListOf<String>()
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FilesScreen(
     initialDir: String,
+    showHidden: Boolean,
+    isDarkTheme: Boolean,
+    navigateRequest: Triple<String, AccessMode?, Int>?,
+    searchToggleSeq: Int,
+    filterToggleSeq: Int,
+    selectAllSeq: Int,
+    sortDialogSeq: Int,
     hasStoragePermission: () -> Boolean,
     onRequestStoragePermission: () -> Unit,
+    onStatsChanged: (TopBarStats) -> Unit,
     onOpenInEditor: (String, AccessMode) -> Unit,
     onOpenArchive: (String) -> Unit,
     onOpenApk: (String) -> Unit,
@@ -121,34 +128,31 @@ fun FilesScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val bookmarkStore = remember { BookmarkStore(context) }
 
-    val left = remember { PaneState(initialDir) }
-    val right = remember { PaneState(initialDir) }
+    val left = remember { DualPaneState(initialDir) }
+    val right = remember { DualPaneState(initialDir) }
     var activePaneIdx by remember { mutableIntStateOf(0) }
     val activePane = if (activePaneIdx == 0) left else right
     val otherPane = if (activePaneIdx == 0) right else left
 
-    var dualPane by remember { mutableStateOf(true) }
-    var showHidden by remember { mutableStateOf(false) }
     var sortBy by remember { mutableStateOf(SortBy.NAME) }
-    var bookmarks by remember { mutableStateOf(bookmarkStore.load()) }
-    var showBookmarks by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<FileItem>?>(null) }
 
-    var dialogItem by remember { mutableStateOf<FileItem?>(null) }
+    var showFilter by remember { mutableStateOf(false) }
+    var filterQuery by remember { mutableStateOf("") }
+
+    var showSortDialog by remember { mutableStateOf(false) }
+    var showCreateDialog by remember { mutableStateOf(false) }
     var showNewFolder by remember { mutableStateOf(false) }
     var showNewFile by remember { mutableStateOf(false) }
+    var showSwapMenu by remember { mutableStateOf(false) }
+    var dialogItem by remember { mutableStateOf<FileItem?>(null) }
     var showRename by remember { mutableStateOf<FileItem?>(null) }
     var showChmod by remember { mutableStateOf<FileItem?>(null) }
     var showDeleteConfirm by remember { mutableStateOf<List<String>?>(null) }
     var showZipDialog by remember { mutableStateOf<List<String>?>(null) }
-    var showOverflow by remember { mutableStateOf(false) }
-
-    val shizukuRunning by PrivilegedManager.shizukuRunning.collectAsState()
-    val shizukuReady by PrivilegedManager.shizukuReady.collectAsState()
 
     fun sortList(list: List<FileItem>): List<FileItem> {
         val cmp = when (sortBy) {
@@ -160,23 +164,54 @@ fun FilesScreen(
         return list.sortedWith(cmp)
     }
 
-    fun reload(pane: PaneState) {
+    fun emitStats(pane: DualPaneState) {
+        val dirs = pane.items.count { it.isDirectory }
+        val files = pane.items.count { !it.isDirectory }
+        val (used, total) = runCatching {
+            val s = StatFs(if (File(pane.path).exists()) pane.path else "/")
+            (s.totalBytes - s.availableBytes) to s.totalBytes
+        }.getOrDefault(0L to 0L)
+        val writable = runCatching { File(pane.path).canWrite() }.getOrDefault(pane.mode != AccessMode.LOCAL)
+        onStatsChanged(
+            TopBarStats(
+                path = pane.path,
+                folderCount = dirs,
+                fileCount = files,
+                diskUsedBytes = used,
+                diskTotalBytes = total,
+                writable = writable,
+                mode = pane.mode
+            )
+        )
+        if (pane.mode == AccessMode.LOCAL) onActiveDirChanged(pane.path)
+    }
+
+    fun reload(pane: DualPaneState) {
         scope.launch {
             pane.loading = true
             pane.error = null
-            val res = StorageBackend.listDir(pane.path, pane.mode, showHidden)
-            res.onSuccess {
-                pane.items = sortList(it)
-                pane.selected.clear()
-            }.onFailure {
-                pane.items = emptyList()
-                pane.error = it.message ?: "Failed to load directory"
-            }
+            StorageBackend.listDir(pane.path, pane.mode, showHidden)
+                .onSuccess {
+                    pane.items = sortList(it)
+                    pane.selected.clear()
+                }
+                .onFailure {
+                    pane.items = emptyList()
+                    pane.error = it.message ?: "Access denied"
+                }
             pane.loading = false
-            if (pane === activePane && pane.mode == AccessMode.LOCAL) {
-                onActiveDirChanged(pane.path)
-            }
+            if (pane === activePane) emitStats(pane)
         }
+    }
+
+    fun navigateTo(pane: DualPaneState, targetPath: String, recordHistory: Boolean = true) {
+        if (recordHistory && pane.path != targetPath) {
+            pane.backStack.add(pane.path)
+            if (pane.backStack.size > 40) pane.backStack.removeAt(0)
+            pane.forwardStack.clear()
+        }
+        pane.path = targetPath
+        reload(pane)
     }
 
     LaunchedEffect(showHidden, sortBy) {
@@ -184,209 +219,124 @@ fun FilesScreen(
         reload(right)
     }
 
-    fun openItem(pane: PaneState, item: FileItem) {
+    LaunchedEffect(navigateRequest) {
+        val req = navigateRequest ?: return@LaunchedEffect
+        req.second?.let { activePane.mode = it }
+        navigateTo(activePane, req.first)
+    }
+
+    LaunchedEffect(searchToggleSeq) {
+        if (searchToggleSeq > 0) {
+            showSearch = !showSearch
+            if (!showSearch) searchResults = null
+        }
+    }
+
+    LaunchedEffect(filterToggleSeq) {
+        if (filterToggleSeq > 0) {
+            showFilter = !showFilter
+            if (!showFilter) filterQuery = ""
+        }
+    }
+
+    LaunchedEffect(selectAllSeq) {
+        if (selectAllSeq > 0) {
+            if (activePane.selected.size == activePane.items.size) activePane.selected.clear()
+            else {
+                activePane.selected.clear()
+                activePane.selected.addAll(activePane.items.map { it.path })
+            }
+        }
+    }
+
+    LaunchedEffect(sortDialogSeq) {
+        if (sortDialogSeq > 0) showSortDialog = true
+    }
+
+    fun openItem(pane: DualPaneState, item: FileItem) {
         if (pane.selected.isNotEmpty()) {
             if (pane.selected.contains(item.path)) pane.selected.remove(item.path)
             else pane.selected.add(item.path)
             return
         }
-        if (item.isDirectory) {
-            pane.path = item.path
-            reload(pane)
-        } else if (item.isApk && pane.mode == AccessMode.LOCAL) {
-            onOpenApk(item.path)
-        } else if (item.isArchive && pane.mode == AccessMode.LOCAL) {
-            onOpenArchive(item.path)
-        } else if (item.isLikelyText) {
-            onOpenInEditor(item.path, pane.mode)
-        } else if (pane.mode == AccessMode.LOCAL) {
-            runCatching {
-                val uri = FileProvider.getUriForFile(
-                    context, "${context.packageName}.fileprovider", File(item.path)
-                )
+        when {
+            item.isDirectory -> navigateTo(pane, item.path)
+            item.isApk && pane.mode == AccessMode.LOCAL -> onOpenApk(item.path)
+            item.isArchive && pane.mode == AccessMode.LOCAL -> onOpenArchive(item.path)
+            item.isLikelyText -> onOpenInEditor(item.path, pane.mode)
+            pane.mode == AccessMode.LOCAL -> runCatching {
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(item.path))
                 val intent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, "*/*")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.startActivity(intent)
-            }.onFailure {
-                onToast("No viewer app — opening in editor")
-                onOpenInEditor(item.path, pane.mode)
-            }
-        } else {
-            onOpenInEditor(item.path, pane.mode)
+            }.onFailure { onOpenInEditor(item.path, pane.mode) }
+            else -> onOpenInEditor(item.path, pane.mode)
         }
     }
 
-    fun switchMode(pane: PaneState, target: AccessMode) {
-        if (target == AccessMode.SHIZUKU && !shizukuReady) {
-            if (shizukuRunning) PrivilegedManager.requestShizukuPermission()
-            else onToast("Shizuku service is not running")
-        }
-        pane.mode = target
-        reload(pane)
-    }
+    val dividerColor = if (isDarkTheme) DarkDivider else LightDivider
+    val barBg = if (isDarkTheme) DarkBar else LightBar
 
     Column(Modifier.fillMaxSize()) {
-        // Storage permission banner
         if (!hasStoragePermission()) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                modifier = Modifier
+            Row(
+                Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Grant All Files Access to browse storage",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(onClick = onRequestStoragePermission) {
-                        Text("Grant")
-                    }
-                }
+                Text("Grant All Files Access to browse storage", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = onRequestStoragePermission) { Text("Grant") }
             }
         }
 
-        // Top action bar
-        Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { showBookmarks = true }) {
-                        Icon(Icons.Outlined.BookmarkBorder, "Bookmarks")
-                    }
-                    IconButton(onClick = { showSearch = !showSearch; searchResults = null }) {
-                        Icon(Icons.Outlined.Search, "Search")
-                    }
-                    IconButton(onClick = { showNewFolder = true }) {
-                        Icon(Icons.Outlined.CreateNewFolder, "New Folder")
-                    }
-                    IconButton(onClick = { showNewFile = true }) {
-                        Icon(Icons.Outlined.NoteAdd, "New File")
-                    }
-                    IconButton(onClick = { onOpenTerminal(activePane.path) }) {
-                        Icon(Icons.Outlined.Terminal, "Terminal Here")
-                    }
-                    Spacer(Modifier.weight(1f))
-                    FilterChip(
-                        selected = dualPane,
-                        onClick = { dualPane = !dualPane },
-                        label = { Text(if (dualPane) "Dual" else "Single") }
-                    )
-                    Box {
-                        IconButton(onClick = { showOverflow = true }) {
-                            Icon(Icons.Outlined.MoreVert, "More")
+        // Inline selection action strip (only shown when items are selected)
+        if (activePane.selected.isNotEmpty()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(TopBarBlue.copy(alpha = 0.16f))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text("${activePane.selected.size} selected", color = TopBarBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(end = 6.dp))
+                IconButton(onClick = {
+                    val sel = activePane.selected.toList()
+                    scope.launch {
+                        var ok = 0
+                        for (p in sel) {
+                            val dst = "${otherPane.path.trimEnd('/')}/${p.substringAfterLast('/')}"
+                            if (StorageBackend.copy(p, dst, activePane.mode).isSuccess) ok++
                         }
-                        DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
-                            DropdownMenuItem(
-                                text = { Text(if (showHidden) "Hide dotfiles" else "Show dotfiles") },
-                                leadingIcon = { Icon(if (showHidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, null) },
-                                onClick = { showHidden = !showHidden; showOverflow = false }
-                            )
-                            SortBy.entries.forEach { sb ->
-                                DropdownMenuItem(
-                                    text = { Text("Sort: ${sb.label}${if (sortBy == sb) " ✓" else ""}") },
-                                    onClick = { sortBy = sb; showOverflow = false }
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text("Bookmark current folder") },
-                                leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, null) },
-                                onClick = {
-                                    val label = activePane.path.substringAfterLast('/').ifEmpty { "/" }
-                                    bookmarkStore.add(Bookmark(label, activePane.path))
-                                    bookmarks = bookmarkStore.load()
-                                    onToast("Bookmarked $label")
-                                    showOverflow = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Refresh both panes") },
-                                leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
-                                onClick = { reload(left); reload(right); showOverflow = false }
-                            )
-                        }
+                        onToast("Copied $ok/${sel.size} → other pane")
+                        reload(otherPane); activePane.selected.clear()
                     }
+                }) { Icon(Icons.Outlined.ContentCopy, "Copy", modifier = Modifier.size(19.dp)) }
+                IconButton(onClick = {
+                    val sel = activePane.selected.toList()
+                    scope.launch {
+                        var ok = 0
+                        for (p in sel) {
+                            val dst = "${otherPane.path.trimEnd('/')}/${p.substringAfterLast('/')}"
+                            if (StorageBackend.rename(p, dst, activePane.mode).isSuccess) ok++
+                        }
+                        onToast("Moved $ok/${sel.size} → other pane")
+                        reload(activePane); reload(otherPane)
+                    }
+                }) { Icon(Icons.Outlined.DriveFileMove, "Move", modifier = Modifier.size(19.dp)) }
+                IconButton(onClick = { showZipDialog = activePane.selected.toList() }) {
+                    Icon(Icons.Outlined.FolderZip, "Zip", modifier = Modifier.size(19.dp))
                 }
-
-                // Mode chips for active pane
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AccessMode.entries.forEach { m ->
-                        val label = when (m) {
-                            AccessMode.SHIZUKU -> if (shizukuReady) "Shizuku ●" else "Shizuku"
-                            else -> m.label
-                        }
-                        FilterChip(
-                            selected = activePane.mode == m,
-                            onClick = { switchMode(activePane, m) },
-                            label = { Text(label, fontSize = 11.sp) }
-                        )
-                    }
-                    if (activePane.selected.isNotEmpty()) {
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            "${activePane.selected.size} sel",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = AccentCyan
-                        )
-                        IconButton(
-                            onClick = {
-                                val sel = activePane.selected.toList()
-                                scope.launch {
-                                    var ok = 0
-                                    for (p in sel) {
-                                        val dst = "${otherPane.path.trimEnd('/')}/${p.substringAfterLast('/')}"
-                                        if (StorageBackend.copy(p, dst, activePane.mode).isSuccess) ok++
-                                    }
-                                    onToast("Copied $ok/${sel.size} → other pane")
-                                    reload(otherPane)
-                                    activePane.selected.clear()
-                                }
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) { Icon(Icons.Outlined.ContentCopy, "Copy to other pane", modifier = Modifier.size(18.dp)) }
-                        IconButton(
-                            onClick = {
-                                val sel = activePane.selected.toList()
-                                scope.launch {
-                                    var ok = 0
-                                    for (p in sel) {
-                                        val dst = "${otherPane.path.trimEnd('/')}/${p.substringAfterLast('/')}"
-                                        if (StorageBackend.rename(p, dst, activePane.mode).isSuccess) ok++
-                                    }
-                                    onToast("Moved $ok/${sel.size} → other pane")
-                                    reload(activePane); reload(otherPane)
-                                }
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) { Icon(Icons.Outlined.DriveFileMove, "Move to other pane", modifier = Modifier.size(18.dp)) }
-                        IconButton(
-                            onClick = { showZipDialog = activePane.selected.toList() },
-                            modifier = Modifier.size(32.dp)
-                        ) { Icon(Icons.Outlined.FolderZip, "Zip selected", modifier = Modifier.size(18.dp)) }
-                        IconButton(
-                            onClick = { showDeleteConfirm = activePane.selected.toList() },
-                            modifier = Modifier.size(32.dp)
-                        ) { Icon(Icons.Outlined.Delete, "Delete selected", tint = AccentRose, modifier = Modifier.size(18.dp)) }
-                    }
+                IconButton(onClick = { showDeleteConfirm = activePane.selected.toList() }) {
+                    Icon(Icons.Outlined.Delete, "Delete", tint = AccentRose, modifier = Modifier.size(19.dp))
+                }
+                IconButton(onClick = { activePane.selected.clear() }) {
+                    Icon(Icons.Outlined.Close, "Clear", modifier = Modifier.size(19.dp))
                 }
             }
         }
@@ -394,15 +344,13 @@ fun FilesScreen(
         // Inline search bar
         if (showSearch) {
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                Modifier.fillMaxWidth().background(barBg).padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search recursively in active pane…") },
+                    placeholder = { Text("Search recursively…") },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -417,208 +365,266 @@ fun FilesScreen(
                 }) { Text("Go") }
             }
             searchResults?.let { hits ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp)
-                        .height(160.dp),
-                    colors = CardDefaults.cardColors(containerColor = SlateCard)
-                ) {
+                Surface(color = barBg, modifier = Modifier.fillMaxWidth().height(170.dp)) {
                     LazyColumn {
-                        items(hits) { hit ->
-                            FileRow(
-                                item = hit,
+                        items(hits) { h ->
+                            FileListRow(
+                                item = h,
                                 selected = false,
-                                compact = true,
                                 onClick = {
-                                    showSearch = false
-                                    searchResults = null
-                                    if (hit.isDirectory) {
-                                        activePane.path = hit.path
-                                        reload(activePane)
-                                    } else {
-                                        openItem(activePane, hit)
-                                    }
+                                    showSearch = false; searchResults = null
+                                    if (h.isDirectory) navigateTo(activePane, h.path) else openItem(activePane, h)
                                 },
-                                onLongClick = { dialogItem = hit }
+                                onLongClick = { dialogItem = h }
                             )
                         }
                     }
                 }
+                HorizontalDivider(color = dividerColor)
             }
         }
 
-        // Panes layout (Stacked dual-pane works great on portrait Android!)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        // Inline filter bar
+        if (showFilter) {
+            Row(
+                Modifier.fillMaxWidth().background(barBg).padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = filterQuery,
+                    onValueChange = { filterQuery = it },
+                    placeholder = { Text("Filter current folder…") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = { filterQuery = ""; showFilter = false }) {
+                    Icon(Icons.Outlined.Close, "Close filter")
+                }
+            }
+        }
+
+        // Classic Side-by-Side 50/50 Dual-Pane Area (matching Screenshot 1!)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
         ) {
-            PaneView(
-                title = "Pane A",
+            SidePane(
                 pane = left,
                 isActive = activePaneIdx == 0,
-                onActivate = {
-                    activePaneIdx = 0
-                    if (left.mode == AccessMode.LOCAL) onActiveDirChanged(left.path)
-                },
+                filterQuery = if (activePaneIdx == 0) filterQuery else "",
+                onActivate = { activePaneIdx = 0; emitStats(left) },
                 onUp = {
                     val parent = File(left.path).parent ?: "/"
-                    left.path = parent
-                    reload(left)
+                    navigateTo(left, parent)
                 },
-                onRefresh = { reload(left) },
-                onItemClick = { activePaneIdx = 0; openItem(left, it) },
-                onItemLongClick = { activePaneIdx = 0; dialogItem = it },
+                onItemClick = { activePaneIdx = 0; emitStats(left); openItem(left, it) },
+                onItemLongClick = { activePaneIdx = 0; emitStats(left); dialogItem = it },
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
+            // Thin 1dp center vertical divider
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(dividerColor)
+            )
+            SidePane(
+                pane = right,
+                isActive = activePaneIdx == 1,
+                filterQuery = if (activePaneIdx == 1) filterQuery else "",
+                onActivate = { activePaneIdx = 1; emitStats(right) },
+                onUp = {
+                    val parent = File(right.path).parent ?: "/"
+                    navigateTo(right, parent)
+                },
+                onItemClick = { activePaneIdx = 1; emitStats(right); openItem(right, it) },
+                onItemLongClick = { activePaneIdx = 1; emitStats(right); dialogItem = it },
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
+        }
+
+        // Signature 5-Button Bottom Action Bar: ←  →  +  ⇄  ↻
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+        Surface(color = barBg, modifier = Modifier.fillMaxWidth()) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-            )
-
-            if (dualPane) {
-                PaneView(
-                    title = "Pane B",
-                    pane = right,
-                    isActive = activePaneIdx == 1,
-                    onActivate = {
-                        activePaneIdx = 1
-                        if (right.mode == AccessMode.LOCAL) onActiveDirChanged(right.path)
-                    },
-                    onUp = {
-                        val parent = File(right.path).parent ?: "/"
-                        right.path = parent
-                        reload(right)
-                    },
-                    onRefresh = { reload(right) },
-                    onItemClick = { activePaneIdx = 1; openItem(right, it) },
-                    onItemLongClick = { activePaneIdx = 1; dialogItem = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                )
+                    .navigationBarsPadding()
+                    .height(48.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    enabled = activePane.backStack.isNotEmpty(),
+                    onClick = {
+                        val prev = activePane.backStack.removeAt(activePane.backStack.lastIndex)
+                        activePane.forwardStack.add(activePane.path)
+                        activePane.path = prev
+                        reload(activePane)
+                    }
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Outlined.ArrowBack,
+                        "Back",
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (activePane.backStack.isNotEmpty()) 1f else 0.35f)
+                    )
+                }
+                IconButton(
+                    enabled = activePane.forwardStack.isNotEmpty(),
+                    onClick = {
+                        val next = activePane.forwardStack.removeAt(activePane.forwardStack.lastIndex)
+                        activePane.backStack.add(activePane.path)
+                        activePane.path = next
+                        reload(activePane)
+                    }
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Outlined.ArrowForward,
+                        "Forward",
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (activePane.forwardStack.isNotEmpty()) 1f else 0.35f)
+                    )
+                }
+                IconButton(onClick = { showCreateDialog = true }) {
+                    Icon(Icons.Outlined.Add, "New", modifier = Modifier.size(26.dp))
+                }
+                IconButton(onClick = { showSwapMenu = true }) {
+                    Icon(Icons.Outlined.SwapHoriz, "Sync / Swap Panes")
+                }
+                IconButton(onClick = { reload(activePane) }) {
+                    Icon(Icons.Outlined.Refresh, "Refresh")
+                }
             }
         }
     }
 
     // --- Dialogs ---
-    if (showBookmarks) {
+    if (showCreateDialog) {
         AlertDialog(
-            onDismissRequest = { showBookmarks = false },
-            title = { Text("Bookmarks") },
+            onDismissRequest = { showCreateDialog = false },
+            title = { Text("Create") },
             text = {
-                LazyColumn(Modifier.height(260.dp)) {
-                    items(bookmarks) { bm ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { showCreateDialog = false; showNewFolder = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("New Folder")
+                    }
+                    OutlinedButton(onClick = { showCreateDialog = false; showNewFile = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("New File")
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showCreateDialog = false }) { Text("Close") } }
+        )
+    }
+
+    if (showSwapMenu) {
+        AlertDialog(
+            onDismissRequest = { showSwapMenu = false },
+            title = { Text("Dual-Pane Sync") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        showSwapMenu = false
+                        otherPane.mode = activePane.mode
+                        navigateTo(otherPane, activePane.path)
+                        onToast("Synced other pane to ${activePane.path}")
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Open active path in other pane") }
+                    OutlinedButton(onClick = {
+                        showSwapMenu = false
+                        val lp = left.path; val lm = left.mode
+                        left.mode = right.mode; left.path = right.path
+                        right.mode = lm; right.path = lp
+                        reload(left); reload(right)
+                        onToast("Swapped panes")
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Swap left & right panes") }
+                    OutlinedButton(onClick = {
+                        showSwapMenu = false
+                        onOpenTerminal(activePane.path)
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Open Terminal at active pane") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSwapMenu = false }) { Text("Close") } }
+        )
+    }
+
+    if (showSortDialog) {
+        AlertDialog(
+            onDismissRequest = { showSortDialog = false },
+            title = { Text("Sort by") },
+            text = {
+                Column {
+                    SortBy.entries.forEach { sb ->
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .combinedClickable(
-                                    onClick = {
-                                        activePane.path = bm.path
-                                        if (bm.path == "/" || bm.path == "/data") {
-                                            if (activePane.mode == AccessMode.LOCAL) {
-                                                activePane.mode = AccessMode.ROOT
-                                            }
-                                        }
-                                        reload(activePane)
-                                        showBookmarks = false
-                                    },
-                                    onLongClick = {
-                                        bookmarkStore.remove(bm.path)
-                                        bookmarks = bookmarkStore.load()
-                                    }
-                                )
-                                .padding(vertical = 8.dp),
+                                .combinedClickable(onClick = { sortBy = sb; showSortDialog = false })
+                                .padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Outlined.Folder, null, tint = AccentAmber, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(bm.label, fontWeight = FontWeight.Medium)
-                                Text(bm.path, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                            Text(sb.label, modifier = Modifier.weight(1f))
+                            if (sortBy == sb) Text("✓", color = TopBarBlue, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showBookmarks = false }) { Text("Close") } }
+            confirmButton = { TextButton(onClick = { showSortDialog = false }) { Text("Close") } }
         )
     }
 
     if (showNewFolder) {
-        InputDialog(
-            title = "New Folder",
-            initial = "",
-            onDismiss = { showNewFolder = false },
-            onConfirm = { name ->
-                showNewFolder = false
-                if (name.isNotBlank()) {
-                    val path = "${activePane.path.trimEnd('/')}/$name"
-                    scope.launch {
-                        StorageBackend.mkdir(path, activePane.mode)
-                            .onSuccess { onToast("Created $name"); reload(activePane) }
-                            .onFailure { onToast(it.message ?: "Failed") }
-                    }
+        SimpleInputDialog("New Folder", "", { showNewFolder = false }) { name ->
+            showNewFolder = false
+            if (name.isNotBlank()) {
+                val p = "${activePane.path.trimEnd('/')}/$name"
+                scope.launch {
+                    StorageBackend.mkdir(p, activePane.mode)
+                        .onSuccess { onToast("Created $name"); reload(activePane) }
+                        .onFailure { onToast(it.message ?: "Failed") }
                 }
             }
-        )
+        }
     }
 
     if (showNewFile) {
-        InputDialog(
-            title = "New File",
-            initial = "",
-            onDismiss = { showNewFile = false },
-            onConfirm = { name ->
-                showNewFile = false
-                if (name.isNotBlank()) {
-                    val path = "${activePane.path.trimEnd('/')}/$name"
-                    scope.launch {
-                        StorageBackend.createFile(path, activePane.mode)
-                            .onSuccess { onToast("Created $name"); reload(activePane) }
-                            .onFailure { onToast(it.message ?: "Failed") }
-                    }
+        SimpleInputDialog("New File", "", { showNewFile = false }) { name ->
+            showNewFile = false
+            if (name.isNotBlank()) {
+                val p = "${activePane.path.trimEnd('/')}/$name"
+                scope.launch {
+                    StorageBackend.createFile(p, activePane.mode)
+                        .onSuccess { onToast("Created $name"); reload(activePane) }
+                        .onFailure { onToast(it.message ?: "Failed") }
                 }
             }
-        )
+        }
     }
 
     showRename?.let { item ->
-        InputDialog(
-            title = "Rename",
-            initial = item.name,
-            onDismiss = { showRename = null },
-            onConfirm = { newName ->
-                showRename = null
-                if (newName.isNotBlank() && newName != item.name) {
-                    val parent = File(item.path).parent ?: "/"
-                    val dst = "${parent.trimEnd('/')}/$newName"
-                    scope.launch {
-                        StorageBackend.rename(item.path, dst, activePane.mode)
-                            .onSuccess { onToast("Renamed"); reload(activePane) }
-                            .onFailure { onToast(it.message ?: "Failed") }
-                    }
+        SimpleInputDialog("Rename", item.name, { showRename = null }) { newName ->
+            showRename = null
+            if (newName.isNotBlank() && newName != item.name) {
+                val parent = File(item.path).parent ?: "/"
+                val dst = "${parent.trimEnd('/')}/$newName"
+                scope.launch {
+                    StorageBackend.rename(item.path, dst, activePane.mode)
+                        .onSuccess { onToast("Renamed → $newName"); reload(activePane) }
+                        .onFailure { onToast(it.message ?: "Failed") }
                 }
             }
-        )
+        }
     }
 
     showChmod?.let { item ->
-        InputDialog(
-            title = "chmod (${item.name})",
-            initial = "0755",
-            onDismiss = { showChmod = null },
-            onConfirm = { modeStr ->
-                showChmod = null
-                if (modeStr.isNotBlank()) {
-                    scope.launch {
-                        StorageBackend.chmod(item.path, modeStr, activePane.mode)
-                            .onSuccess { onToast("chmod $modeStr OK"); reload(activePane) }
-                            .onFailure { onToast(it.message ?: "chmod failed") }
-                    }
+        SimpleInputDialog("chmod (${item.name})", "0755", { showChmod = null }) { modeStr ->
+            showChmod = null
+            if (modeStr.isNotBlank()) {
+                scope.launch {
+                    StorageBackend.chmod(item.path, modeStr, activePane.mode)
+                        .onSuccess { onToast("chmod $modeStr OK"); reload(activePane) }
+                        .onFailure { onToast(it.message ?: "chmod failed") }
                 }
             }
-        )
+        }
     }
 
     showDeleteConfirm?.let { paths ->
@@ -631,9 +637,7 @@ fun FilesScreen(
                     showDeleteConfirm = null
                     scope.launch {
                         var ok = 0
-                        for (p in paths) {
-                            if (StorageBackend.delete(p, activePane.mode).isSuccess) ok++
-                        }
+                        for (p in paths) if (StorageBackend.delete(p, activePane.mode).isSuccess) ok++
                         onToast("Deleted $ok/${paths.size}")
                         reload(activePane)
                     }
@@ -645,23 +649,15 @@ fun FilesScreen(
 
     showZipDialog?.let { paths ->
         val defaultName = if (paths.size == 1) "${paths.first().substringAfterLast('/')}.zip" else "archive.zip"
-        InputDialog(
-            title = "Create ZIP archive",
-            initial = defaultName,
-            onDismiss = { showZipDialog = null },
-            onConfirm = { zipName ->
-                showZipDialog = null
-                val outPath = "${activePane.path.trimEnd('/')}/${if (zipName.endsWith(".zip")) zipName else "$zipName.zip"}"
-                scope.launch {
-                    ArchiveEngine.createZip(paths, outPath)
-                        .onSuccess {
-                            onToast("Created ${it.name} (${Formatters.size(it.length())})")
-                            reload(activePane)
-                        }
-                        .onFailure { onToast("ZIP failed: ${it.message}") }
-                }
+        SimpleInputDialog("Create ZIP archive", defaultName, { showZipDialog = null }) { zipName ->
+            showZipDialog = null
+            val out = "${activePane.path.trimEnd('/')}/${if (zipName.endsWith(".zip")) zipName else "$zipName.zip"}"
+            scope.launch {
+                ArchiveEngine.createZip(paths, out)
+                    .onSuccess { onToast("Created ${it.name}"); reload(activePane) }
+                    .onFailure { onToast("ZIP failed: ${it.message}") }
             }
-        )
+        }
     }
 
     dialogItem?.let { item ->
@@ -669,14 +665,12 @@ fun FilesScreen(
             onDismissRequest = { dialogItem = null },
             title = { Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(item.path, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                     Text(
-                        "Size: ${if (item.isDirectory) "Folder" else Formatters.size(item.size)}  •  Perms: ${item.permissions.ifEmpty { "-" }}",
+                        "${if (item.isDirectory) "Folder" else Formatters.size(item.size)}  •  ${item.permissions.ifEmpty { "-" }}  •  ${Formatters.date(item.lastModified)}",
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Text("Modified: ${Formatters.date(item.lastModified)}", style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         OutlinedButton(onClick = {
                             if (activePane.selected.contains(item.path)) activePane.selected.remove(item.path)
@@ -695,29 +689,23 @@ fun FilesScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         if (!item.isDirectory) {
                             OutlinedButton(onClick = { onOpenInEditor(item.path, activePane.mode); dialogItem = null }) {
-                                Text("Edit as text")
+                                Text("Edit text")
                             }
                         }
                         if (item.isApk && activePane.mode == AccessMode.LOCAL) {
-                            OutlinedButton(onClick = { onOpenApk(item.path); dialogItem = null }) {
-                                Text("Inspect APK")
-                            }
+                            OutlinedButton(onClick = { onOpenApk(item.path); dialogItem = null }) { Text("Inspect APK") }
                         }
                         if (item.isArchive && activePane.mode == AccessMode.LOCAL) {
-                            OutlinedButton(onClick = { onOpenArchive(item.path); dialogItem = null }) {
-                                Text("Browse Zip")
-                            }
+                            OutlinedButton(onClick = { onOpenArchive(item.path); dialogItem = null }) { Text("Browse Zip") }
                         }
                         if (activePane.mode == AccessMode.LOCAL) {
-                            OutlinedButton(onClick = { showZipDialog = listOf(item.path); dialogItem = null }) {
-                                Text("Zip")
-                            }
+                            OutlinedButton(onClick = { showZipDialog = listOf(item.path); dialogItem = null }) { Text("Compress") }
                         }
                         OutlinedButton(onClick = {
                             val dst = "${otherPane.path.trimEnd('/')}/${item.name}"
                             scope.launch {
                                 StorageBackend.copy(item.path, dst, activePane.mode)
-                                    .onSuccess { onToast("Copied → ${otherPane.path}"); reload(otherPane) }
+                                    .onSuccess { onToast("Copied → other pane"); reload(otherPane) }
                                     .onFailure { onToast(it.message ?: "Copy failed") }
                             }
                             dialogItem = null
@@ -733,76 +721,56 @@ fun FilesScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PaneView(
-    title: String,
-    pane: PaneState,
+private fun SidePane(
+    pane: DualPaneState,
     isActive: Boolean,
+    filterQuery: String,
     onActivate: () -> Unit,
     onUp: () -> Unit,
-    onRefresh: () -> Unit,
     onItemClick: (FileItem) -> Unit,
     onItemLongClick: (FileItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val borderColor = if (isActive) AccentCyan else SlateBorder
+    val visibleItems = remember(pane.items, filterQuery) {
+        if (filterQuery.isBlank()) pane.items
+        else pane.items.filter { it.name.contains(filterQuery, ignoreCase = true) }
+    }
+
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .border(if (isActive) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(10.dp))
-            .background(SlateCard)
+            .alpha(if (isActive) 1f else 0.72f)
+            .combinedClickable(onClick = onActivate)
     ) {
-        // Pane header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else SlateCard)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "$title [${pane.mode.label}]",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (isActive) AccentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                pane.path,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(onClick = { onActivate(); onUp() }, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Outlined.ArrowUpward, "Up", modifier = Modifier.size(16.dp))
-            }
-            IconButton(onClick = { onActivate(); onRefresh() }, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Outlined.Refresh, "Refresh", modifier = Modifier.size(16.dp))
-            }
-        }
-        if (pane.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (pane.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = TopBarBlue)
 
         pane.error?.let { err ->
-            Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
                 Text(err, color = AccentRose, style = MaterialTheme.typography.bodySmall)
             }
-        } ?: if (pane.items.isEmpty() && !pane.loading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Empty folder", style = MaterialTheme.typography.bodySmall)
-            }
-        } else {
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(pane.items, key = { it.path }) { item ->
-                    FileRow(
-                        item = item,
-                        selected = pane.selected.contains(item.path),
-                        compact = false,
-                        onClick = { onItemClick(item) },
-                        onLongClick = { onItemLongClick(item) }
-                    )
+        } ?: LazyColumn(Modifier.fillMaxSize()) {
+            // Classic "..." parent directory row
+            item(key = "__parent__") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .combinedClickable(onClick = { onActivate(); onUp() })
+                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Folder, null, tint = FolderBlue, modifier = Modifier.size(30.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("...", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
+            }
+            items(visibleItems, key = { it.path }) { item ->
+                FileListRow(
+                    item = item,
+                    selected = pane.selected.contains(item.path),
+                    onClick = { onItemClick(item) },
+                    onLongClick = { onItemLongClick(item) }
+                )
             }
         }
     }
@@ -810,57 +778,61 @@ private fun PaneView(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileRow(
+private fun FileListRow(
     item: FileItem,
     selected: Boolean,
-    compact: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val (icon, tint) = when {
-        item.isDirectory -> Icons.Outlined.Folder to AccentAmber
+        item.isDirectory -> Icons.Filled.Folder to FolderBlue
         item.isApk -> Icons.Outlined.Android to AccentEmerald
         item.isArchive -> Icons.Outlined.FolderZip to AccentIndigo
-        item.isLikelyText -> Icons.Outlined.Code to AccentCyan
+        item.isLikelyText -> Icons.Outlined.Code to FolderBlue
         else -> Icons.Outlined.InsertDriveFile to MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val subText = buildString {
+        if (item.lastModified > 0) append(shortDateFmt.format(Date(item.lastModified)))
+        if (!item.isDirectory) {
+            if (isNotEmpty()) append("  ")
+            append(Formatters.size(item.size))
+        }
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (selected) AccentCyan.copy(alpha = 0.18f) else androidx.compose.ui.graphics.Color.Transparent)
+            .background(if (selected) TopBarBlue.copy(alpha = 0.22f) else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 10.dp, vertical = if (compact) 5.dp else 7.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(if (compact) 18.dp else 22.dp))
-        Spacer(Modifier.width(10.dp))
+        Icon(icon, null, tint = tint, modifier = Modifier.size(30.dp))
+        Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 item.name,
-                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 13.5.sp,
+                lineHeight = 16.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (!compact) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        if (item.isDirectory) "Folder" else Formatters.size(item.size),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    if (item.permissions.isNotEmpty()) {
-                        Text(item.permissions, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                    }
-                    if (item.lastModified > 0) {
-                        Text(Formatters.date(item.lastModified), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
+            if (subText.isNotEmpty()) {
+                Text(
+                    subText,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
 }
 
 @Composable
-private fun InputDialog(
+private fun SimpleInputDialog(
     title: String,
     initial: String,
     onDismiss: () -> Unit,

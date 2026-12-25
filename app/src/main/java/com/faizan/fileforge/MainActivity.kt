@@ -3,16 +3,23 @@ package com.faizan.fileforge
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import com.faizan.fileforge.core.BookmarkStore
 import com.faizan.fileforge.core.PrivilegedManager
 import com.faizan.fileforge.ui.AppRoot
 import com.faizan.fileforge.ui.theme.FileForgeTheme
@@ -25,14 +32,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.parseColor("#3A95F2")),
+            navigationBarStyle = SystemBarStyle.dark(Color.parseColor("#2B2D31"))
+        )
         PrivilegedManager.init(this)
 
         setContent {
-            FileForgeTheme {
+            val store = remember { BookmarkStore(this) }
+            var isDark by remember { mutableStateOf(store.isDarkTheme()) }
+
+            FileForgeTheme(darkTheme = isDark) {
                 AppRoot(
+                    isDarkTheme = isDark,
+                    onToggleTheme = {
+                        isDark = !isDark
+                        store.setDarkTheme(isDark)
+                    },
                     onRequestStoragePermission = ::requestStoragePermission,
-                    hasStoragePermission = ::hasStoragePermission
+                    hasStoragePermission = ::hasStoragePermission,
+                    onExitApp = { finish() }
                 )
             }
         }
