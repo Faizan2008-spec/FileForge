@@ -142,6 +142,7 @@ object NetworkClients {
                     NetProtocol.WEBDAV -> uploadWebDav(conn, localSrc, remotePath)
                     NetProtocol.SMB -> uploadSmb(conn, localSrc, remotePath)
                 }
+                Unit
             }
         }
 
@@ -166,6 +167,7 @@ object NetworkClients {
                         if (isDir) share.rmdir(p, true) else share.rm(p)
                     }
                 }
+                Unit
             }
         }
 

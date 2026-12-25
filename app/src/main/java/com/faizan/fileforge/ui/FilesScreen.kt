@@ -106,6 +106,7 @@ private class PaneState(initialPath: String) {
     val selected = mutableStateListOf<String>()
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FilesScreen(
     initialDir: String,
