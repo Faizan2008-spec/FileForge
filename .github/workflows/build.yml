@@ -1,0 +1,72 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Decode signing keystore
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/release.jks"
+            printf '%s' "$SIGNING_KEY" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "Keystore decoded ($(wc -c < "$KEYSTORE_FILE") bytes)"
+          else
+            echo "::warning::SIGNING_KEY secret is empty; falling back to debug signing"
+          fi
+
+      - name: Build release APK
+        env:
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --stacktrace --no-daemon
+
+      - name: Verify Release APK metadata
+        run: |
+          APK_PATH="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: Release APK not found!"
+            exit 1
+          fi
+          echo "Found APK: $APK_PATH"
+          BUILD_TOOLS_DIR="$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)"
+          echo "Using build-tools: $BUILD_TOOLS_DIR"
+          echo "=== aapt2 dump badging (package & labels) ==="
+          "$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH" | grep -E "^(package:|application-label|sdkVersion:|targetSdkVersion:)"
+          echo "=== apksigner verify ==="
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK_PATH"
+          cp "$APK_PATH" "${RUNNER_TEMP}/CandyCrushSaga.apk"
+          ls -lh "${RUNNER_TEMP}/CandyCrushSaga.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CandyCrushSaga-release-apk
+          path: ${{ runner.temp }}/CandyCrushSaga.apk
+          retention-days: 14
+          archive: false

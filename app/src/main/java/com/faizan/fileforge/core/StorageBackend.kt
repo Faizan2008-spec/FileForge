@@ -1,0 +1,300 @@
+package com.faizan.fileforge.core
+
+import com.faizan.fileforge.model.AccessMode
+import com.faizan.fileforge.model.FileItem
+import com.topjohnwu.superuser.Shell
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.Locale
+
+object StorageBackend {
+
+    private fun q(path: String): String = "'" + path.replace("'", "'\\''") + "'"
+
+    suspend fun listDir(path: String, mode: AccessMode, showHidden: Boolean): Result<List<FileItem>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val items = when (mode) {
+                    AccessMode.LOCAL -> listLocal(path)
+                    AccessMode.ROOT -> listRoot(path)
+                    AccessMode.SHIZUKU -> listShizuku(path)
+                }
+                if (showHidden) items else items.filterNot { it.name.startsWith(".") }
+            }
+        }
+
+    private fun listLocal(path: String): List<FileItem> {
+        val dir = File(path)
+        if (!dir.exists()) throw IllegalStateException("Directory does not exist: $path")
+        val list = dir.listFiles() ?: throw IllegalStateException("Access denied: $path")
+        return list.map { f ->
+            val p = f.toPath()
+            val perms = runCatching {
+                PosixFilePermissions.toString(Files.getPosixFilePermissions(p))
+            }.getOrDefault(buildString {
+                append(if (f.canRead()) 'r' else '-')
+                append(if (f.canWrite()) 'w' else '-')
+                append(if (f.canExecute()) 'x' else '-')
+            })
+            val sym = runCatching { Files.isSymbolicLink(p) }.getOrDefault(false)
+            FileItem(
+                path = f.absolutePath,
+                name = f.name,
+                isDirectory = f.isDirectory,
+                size = if (f.isDirectory) 0L else f.length(),
+                lastModified = f.lastModified(),
+                permissions = perms,
+                isSymlink = sym
+            )
+        }
+    }
+
+    private fun listRoot(path: String): List<FileItem> {
+        if (!PrivilegedManager.checkRoot()) throw IllegalStateException("Root access not available")
+        val cmd = "ls -la --full-time ${q(path)} 2>/dev/null || ls -la ${q(path)}"
+        val res = Shell.cmd(cmd).exec()
+        if (!res.isSuccess && res.out.isEmpty()) {
+            throw IllegalStateException("Root ls failed: ${res.err.joinToString(" ")}")
+        }
+        return parseLsOutput(path, res.out)
+    }
+
+    private fun parseLsOutput(parentPath: String, lines: List<String>): List<FileItem> {
+        val result = mutableListOf<FileItem>()
+        val cleanParent = if (parentPath == "/") "" else parentPath.trimEnd('/')
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("total ")) continue
+            // Match standard toybox/gnu ls -la output
+            val parts = line.split(Regex("\\s+"), limit = 8)
+            if (parts.size < 8) continue
+            val perms = parts[0]
+            val first = perms.firstOrNull() ?: continue
+            if (first !in charArrayOf('-', 'd', 'l', 'c', 'b', 'p', 's')) continue
+            val isDir = first == 'd'
+            val isSym = first == 'l'
+            val size = parts[4].toLongOrNull() ?: 0L
+            // Extract name safely from tail (handles spaces and symlinks)
+            val tail = parts[7]
+            val name = tail.substringAfter(' ').let { candidate ->
+                // Check if parts[5] is ISO date yyyy-MM-dd (full-time format)
+                if (parts[5].matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {
+                    // parts[6] = HH:MM:SS.nnn, parts[7] = "+0000 name"
+                    tail.substringAfter(' ', candidate)
+                } else {
+                    tail
+                }
+            }.substringBefore(" -> ").trim()
+            if (name.isEmpty() || name == "." || name == "..") continue
+            result.add(
+                FileItem(
+                    path = "$cleanParent/$name",
+                    name = name,
+                    isDirectory = isDir,
+                    size = if (isDir) 0L else size,
+                    lastModified = 0L,
+                    permissions = perms.drop(1),
+                    isSymlink = isSym
+                )
+            )
+        }
+        return result
+    }
+
+    private fun listShizuku(path: String): List<FileItem> {
+        val svc = PrivilegedManager.shizukuService
+            ?: throw IllegalStateException("Shizuku service not connected")
+        val raw = svc.listDir(path)
+        if (raw.startsWith("ERR:")) throw IllegalStateException(raw.removePrefix("ERR:"))
+        val arr = JSONArray(raw)
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            FileItem(
+                path = o.getString("path"),
+                name = o.getString("name"),
+                isDirectory = o.getBoolean("dir"),
+                size = o.optLong("size", 0L),
+                lastModified = o.optLong("mtime", 0L),
+                permissions = o.optString("perms", ""),
+                isSymlink = o.optBoolean("sym", false)
+            )
+        }
+    }
+
+    suspend fun mkdir(path: String, mode: AccessMode): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ok = when (mode) {
+                AccessMode.LOCAL -> File(path).mkdirs()
+                AccessMode.ROOT -> Shell.cmd("mkdir -p ${q(path)}").exec().isSuccess
+                AccessMode.SHIZUKU -> PrivilegedManager.shizukuService?.mkdirs(path) ?: false
+            }
+            if (!ok) throw IllegalStateException("Failed to create folder: $path")
+        }
+    }
+
+    suspend fun createFile(path: String, mode: AccessMode): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ok = when (mode) {
+                AccessMode.LOCAL -> {
+                    val f = File(path)
+                    f.parentFile?.mkdirs()
+                    f.createNewFile()
+                }
+                AccessMode.ROOT -> Shell.cmd("touch ${q(path)}").exec().isSuccess
+                AccessMode.SHIZUKU -> PrivilegedManager.shizukuService?.createNewFile(path) ?: false
+            }
+            if (!ok) throw IllegalStateException("Failed to create file: $path")
+        }
+    }
+
+    suspend fun delete(path: String, mode: AccessMode): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ok = when (mode) {
+                AccessMode.LOCAL -> {
+                    val f = File(path)
+                    if (f.isDirectory) f.deleteRecursively() else f.delete()
+                }
+                AccessMode.ROOT -> Shell.cmd("rm -rf ${q(path)}").exec().isSuccess
+                AccessMode.SHIZUKU -> PrivilegedManager.shizukuService?.deletePath(path) ?: false
+            }
+            if (!ok) throw IllegalStateException("Failed to delete: $path")
+        }
+    }
+
+    suspend fun rename(fromPath: String, toPath: String, mode: AccessMode): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val ok = when (mode) {
+                    AccessMode.LOCAL -> File(fromPath).renameTo(File(toPath))
+                    AccessMode.ROOT -> Shell.cmd("mv ${q(fromPath)} ${q(toPath)}").exec().isSuccess
+                    AccessMode.SHIZUKU -> PrivilegedManager.shizukuService?.renamePath(fromPath, toPath) ?: false
+                }
+                if (!ok) throw IllegalStateException("Failed to rename: $fromPath")
+            }
+        }
+
+    suspend fun copy(fromPath: String, toPath: String, mode: AccessMode): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val ok = when (mode) {
+                    AccessMode.LOCAL -> {
+                        val src = File(fromPath)
+                        val dst = File(toPath)
+                        if (src.isDirectory) src.copyRecursively(dst, overwrite = true)
+                        else {
+                            dst.parentFile?.mkdirs()
+                            src.copyTo(dst, overwrite = true)
+                            true
+                        }
+                    }
+                    AccessMode.ROOT -> Shell.cmd("cp -rf ${q(fromPath)} ${q(toPath)}").exec().isSuccess
+                    AccessMode.SHIZUKU -> PrivilegedManager.shizukuService?.copyPath(fromPath, toPath) ?: false
+                }
+                if (!ok) throw IllegalStateException("Failed to copy: $fromPath")
+            }
+        }
+
+    suspend fun chmod(path: String, modeStr: String, mode: AccessMode): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val ok = when (mode) {
+                    AccessMode.LOCAL -> {
+                        ProcessBuilder("chmod", modeStr, path).start().waitFor() == 0
+                    }
+                    AccessMode.ROOT -> Shell.cmd("chmod ${q(modeStr)} ${q(path)}").exec().isSuccess
+                    AccessMode.SHIZUKU -> PrivilegedManager.shizukuService?.chmodPath(path, modeStr) ?: false
+                }
+                if (!ok) throw IllegalStateException("chmod failed for $path")
+            }
+        }
+
+    suspend fun readText(path: String, mode: AccessMode, maxBytes: Int = 1_500_000): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                when (mode) {
+                    AccessMode.LOCAL -> {
+                        val f = File(path)
+                        f.inputStream().use { ins ->
+                            val cap = maxBytes.coerceIn(1024, 2_000_000)
+                            val buf = ByteArray(cap)
+                            var total = 0
+                            while (total < cap) {
+                                val r = ins.read(buf, total, cap - total)
+                                if (r <= 0) break
+                                total += r
+                            }
+                            String(buf, 0, total, Charsets.UTF_8)
+                        }
+                    }
+                    AccessMode.ROOT -> {
+                        val res = Shell.cmd("head -c $maxBytes ${q(path)}").exec()
+                        if (!res.isSuccess) throw IllegalStateException(res.err.joinToString("\n"))
+                        res.out.joinToString("\n")
+                    }
+                    AccessMode.SHIZUKU -> {
+                        val svc = PrivilegedManager.shizukuService
+                            ?: throw IllegalStateException("Shizuku service not connected")
+                        val out = svc.readTextFile(path, maxBytes)
+                        if (out.startsWith("ERR:")) throw IllegalStateException(out.removePrefix("ERR:"))
+                        out
+                    }
+                }
+            }
+        }
+
+    suspend fun writeText(path: String, content: String, mode: AccessMode): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val ok = when (mode) {
+                    AccessMode.LOCAL -> {
+                        val f = File(path)
+                        f.parentFile?.mkdirs()
+                        f.writeText(content, Charsets.UTF_8)
+                        true
+                    }
+                    AccessMode.ROOT -> {
+                        val tmp = File.createTempFile("ff_write_", ".tmp")
+                        try {
+                            tmp.writeText(content, Charsets.UTF_8)
+                            Shell.cmd("cp -f ${q(tmp.absolutePath)} ${q(path)}").exec().isSuccess
+                        } finally {
+                            tmp.delete()
+                        }
+                    }
+                    AccessMode.SHIZUKU -> PrivilegedManager.shizukuService?.writeTextFile(path, content) ?: false
+                }
+                if (!ok) throw IllegalStateException("Failed to save $path")
+            }
+        }
+
+    suspend fun search(rootPath: String, query: String, maxResults: Int = 200): List<FileItem> =
+        withContext(Dispatchers.IO) {
+            val qLower = query.lowercase(Locale.ROOT)
+            val hits = mutableListOf<FileItem>()
+            fun walk(dir: File, depth: Int) {
+                if (hits.size >= maxResults || depth > 8) return
+                val children = dir.listFiles() ?: return
+                for (f in children) {
+                    if (hits.size >= maxResults) return
+                    if (f.name.lowercase(Locale.ROOT).contains(qLower)) {
+                        hits.add(
+                            FileItem(
+                                path = f.absolutePath,
+                                name = f.name,
+                                isDirectory = f.isDirectory,
+                                size = if (f.isDirectory) 0L else f.length(),
+                                lastModified = f.lastModified()
+                            )
+                        )
+                    }
+                    if (f.isDirectory) walk(f, depth + 1)
+                }
+            }
+            walk(File(rootPath), 0)
+            hits
+        }
+}
